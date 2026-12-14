@@ -1,0 +1,6 @@
+{
+  "name": "MinaKarta",
+  "description": "Etalase & Jejaring Stok Panen Pembudidaya Ikan Kabupaten Purwakarta",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
