@@ -4,6 +4,8 @@ import {
   createHarvestLog,
   deleteEtalaseItem,
   fetchAllMarketplaceData,
+  incrementPokdakanViewCount,
+  type PokdakanProfilePatch,
   registerPokdakanAccount,
   restoreCurrentSession,
   signInWithEmail,
@@ -31,9 +33,9 @@ interface MinaKartaContextValue {
   loading: boolean;
   error: string | null;
   refreshData: () => Promise<void>;
-  loginWithEmail: (email: string, password: string) => Promise<void>;
+  loginWithEmail: (identifier: string, password: string) => Promise<void>;
   registerAccount: (params: {
-    email: string;
+    email?: string;
     password: string;
     tipe_pelaku?: TipePelakuEnum;
     nama_kelompok: string;
@@ -43,7 +45,7 @@ interface MinaKartaContextValue {
     desa: string;
     alamat_lengkap?: string | null;
     tanggal_terdata?: string | null;
-    jenis_kolam: string;
+    jenis_kolam?: string;
     sertifikasi?: SertifikasiEnum;
     nomor_sertifikat?: string | null;
     latitude?: number | null;
@@ -58,27 +60,8 @@ interface MinaKartaContextValue {
   removeEtalase: (id: string) => Promise<void>;
   addHarvestLog: (payload: Omit<LogRealisasiPanen, 'id' | 'created_at'>) => Promise<LogRealisasiPanen>;
   setPokdakanVerification: (pokdakanId: string, verified: boolean) => Promise<void>;
-  savePokdakanProfile: (
-    pokdakanId: string,
-    patch: Partial<
-      Pick<
-        Pokdakan,
-        | 'tipe_pelaku'
-        | 'nama_kelompok'
-        | 'nama_ketua'
-        | 'no_wa'
-        | 'kecamatan'
-        | 'desa'
-        | 'alamat_lengkap'
-        | 'tanggal_terdata'
-        | 'jenis_kolam'
-        | 'sertifikasi'
-        | 'nomor_sertifikat'
-        | 'latitude'
-        | 'longitude'
-      >
-    >
-  ) => Promise<void>;
+  savePokdakanProfile: (pokdakanId: string, patch: PokdakanProfilePatch) => Promise<void>;
+  recordPokdakanView: (pokdakanId: string) => void;
 }
 
 const MinaKartaContext = createContext<MinaKartaContextValue | null>(null);
@@ -178,8 +161,8 @@ export function MinaKartaProvider({ children }: { children: React.ReactNode }) {
     return pokdakanList.find((p) => p.id === session.pokdakanId) ?? null;
   }, [pokdakanList, session]);
 
-  const loginWithEmail = useCallback(async (email: string, password: string) => {
-    const res = await signInWithEmail(email, password);
+  const loginWithEmail = useCallback(async (identifier: string, password: string) => {
+    const res = await signInWithEmail(identifier, password);
     setSession(res.session);
     if (res.pokdakan) {
       setPokdakanList((prev) =>
@@ -190,7 +173,7 @@ export function MinaKartaProvider({ children }: { children: React.ReactNode }) {
 
   const registerAccount = useCallback(
     async (params: {
-      email: string;
+      email?: string;
       password: string;
       tipe_pelaku?: TipePelakuEnum;
       nama_kelompok: string;
@@ -200,7 +183,7 @@ export function MinaKartaProvider({ children }: { children: React.ReactNode }) {
       desa: string;
       alamat_lengkap?: string | null;
       tanggal_terdata?: string | null;
-      jenis_kolam: string;
+      jenis_kolam?: string;
       sertifikasi?: SertifikasiEnum;
       nomor_sertifikat?: string | null;
       latitude?: number | null;
@@ -256,32 +239,29 @@ export function MinaKartaProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const savePokdakanProfile = useCallback(
-    async (
-      pokdakanId: string,
-      patch: Partial<
-        Pick<
-          Pokdakan,
-          | 'tipe_pelaku'
-          | 'nama_kelompok'
-          | 'nama_ketua'
-          | 'no_wa'
-          | 'kecamatan'
-          | 'desa'
-          | 'alamat_lengkap'
-          | 'tanggal_terdata'
-          | 'jenis_kolam'
-          | 'sertifikasi'
-          | 'nomor_sertifikat'
-          | 'latitude'
-          | 'longitude'
-        >
-      >
-    ) => {
+    async (pokdakanId: string, patch: PokdakanProfilePatch) => {
       const updated = await updatePokdakanProfile(pokdakanId, patch);
       setPokdakanList((prev) => prev.map((p) => (p.id === pokdakanId ? updated : p)));
     },
     []
   );
+
+  const viewedIdsRef = React.useRef<Set<string>>(new Set());
+
+  const recordPokdakanView = useCallback((pokdakanId: string) => {
+    if (!pokdakanId || viewedIdsRef.current.has(pokdakanId)) return;
+    viewedIdsRef.current.add(pokdakanId);
+
+    let computedNext = 1;
+    setPokdakanList((prev) =>
+      prev.map((pk) => {
+        if (pk.id !== pokdakanId) return pk;
+        computedNext = Number(pk.jumlah_dilihat ?? 0) + 1;
+        return { ...pk, jumlah_dilihat: computedNext };
+      })
+    );
+    void incrementPokdakanViewCount(pokdakanId, computedNext);
+  }, []);
 
   const value = useMemo<MinaKartaContextValue>(
     () => ({
@@ -302,6 +282,7 @@ export function MinaKartaProvider({ children }: { children: React.ReactNode }) {
       addHarvestLog,
       setPokdakanVerification,
       savePokdakanProfile,
+      recordPokdakanView,
     }),
     [
       pokdakanList,
@@ -321,6 +302,7 @@ export function MinaKartaProvider({ children }: { children: React.ReactNode }) {
       addHarvestLog,
       setPokdakanVerification,
       savePokdakanProfile,
+      recordPokdakanView,
     ]
   );
 

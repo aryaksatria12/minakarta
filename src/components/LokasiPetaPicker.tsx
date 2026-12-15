@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { Crosshair } from 'lucide-react';
-import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet';
+import { MapContainer, Marker, useMap, useMapEvents } from 'react-leaflet';
 import { formatCoordinatePair, parseCoordinatePair } from '../lib/aquaculture';
 import { PURWAKARTA_CENTER } from '../lib/constants';
+import { GoogleBaseLayers, MapResizer } from './MapBaseLayers';
 
 const pickerPinIcon = L.divIcon({
   className: 'minakarta-picker-pin',
@@ -53,8 +55,10 @@ export function LokasiPetaPicker({
   mapHeightClass = 'h-56',
   inputId = 'lokasi-gps-input',
 }: LokasiPetaPickerProps) {
-  const safeLat = Number.isFinite(latitude) ? latitude : PURWAKARTA_CENTER[0];
-  const safeLng = Number.isFinite(longitude) ? longitude : PURWAKARTA_CENTER[1];
+  const parsedLat = Number(latitude);
+  const parsedLng = Number(longitude);
+  const safeLat = Number.isFinite(parsedLat) ? parsedLat : PURWAKARTA_CENTER[0];
+  const safeLng = Number.isFinite(parsedLng) ? parsedLng : PURWAKARTA_CENTER[1];
 
   const [coordText, setCoordText] = useState(formatCoordinatePair(safeLat, safeLng));
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
@@ -123,14 +127,12 @@ export function LokasiPetaPicker({
         >
           <MapContainer
             center={[safeLat, safeLng]}
-            zoom={12}
+            zoom={14}
             scrollWheelZoom={false}
             className="h-full w-full"
           >
-            <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            />
+            <MapResizer center={[safeLat, safeLng]} />
+            <GoogleBaseLayers />
             <MapInteractionHandler lat={safeLat} lng={safeLng} onChange={onChange} />
             <Marker
               draggable

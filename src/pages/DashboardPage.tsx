@@ -3,43 +3,58 @@ import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowRight,
+  Award,
+  Camera,
   CheckCircle2,
+  Copy,
   Download,
+  Eye,
   ImagePlus,
   Loader2,
   Pencil,
   Plus,
   QrCode,
   RefreshCw,
+  Share2,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { CertificationBadge } from '../components/CertificationBadge';
 import { FishSpeciesIcon } from '../components/FishSpeciesIcons';
 import { KartuQRPokdakan } from '../components/KartuQRPokdakan';
 import { LokasiPetaPicker } from '../components/LokasiPetaPicker';
+import { PosterStatusWAModal } from '../components/PosterStatusWAModal';
 import { PWAInstallBanner } from '../components/PWAInstallBanner';
 import { StatusLabel } from '../components/StatusLabel';
+import { getDesaByKecamatan } from '../constants/wilayah';
 import { useMinaKarta } from '../context/MinaKartaContext';
 import {
+  calculateProfileCompleteness,
   formatHargaPerUnit,
   formatRelativeUpdate,
   formatStockQuantity,
   formatTanggalPanen,
+  isPokdakanActivelyUpdating,
   validateEtalaseInput,
   validatePokdakanInput,
 } from '../lib/aquaculture';
 import {
+  FASILITAS_OPTIONS,
   JENIS_KOLAM_OPTIONS,
   KECAMATAN_PURWAKARTA,
   KOMODITAS_LIST,
+  KOMODITAS_UTAMA_OPTIONS,
   PURWAKARTA_CENTER,
+  SEGMEN_USAHA_OPTIONS,
   SERTIFIKASI_OPTIONS,
 } from '../lib/constants';
 import {
   exportHarvestLogsCsv,
   STATUS_OPTIONS_FOR_FORM,
   uploadFishPhoto,
+  uploadPokdakanProfilePhoto,
 } from '../lib/dataService';
 import { requestAiStockDescription, type DescriptionContext } from '../lib/aiDescription';
 import { compressImageToJpeg } from '../utils/imageCompressor';
@@ -52,6 +67,17 @@ import type {
   StatusPanenEnum,
   TipePelakuEnum,
 } from '../types/database';
+
+function shiftIsoDateDays(dateStr: string, daysToAdd: number): string {
+  const base = new Date(dateStr);
+  const target = Number.isNaN(base.getTime()) ? new Date() : base;
+  target.setDate(target.getDate() + daysToAdd);
+  return target.toISOString().slice(0, 10);
+}
+
+function toggleArrayValue(list: string[], value: string): string[] {
+  return list.includes(value) ? list.filter((x) => x !== value) : [...list, value];
+}
 
 export function DashboardPage() {
   const {
@@ -71,6 +97,17 @@ export function DashboardPage() {
   const [showStockForm, setShowStockForm] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [showQrModal, setShowQrModal] = useState(false);
+  const [posterItem, setPosterItem] = useState<EtalaseProduksi | null>(null);
+
+  // Partial vs Full Harvest Modal State
+  const [sellTargetItem, setSellTargetItem] = useState<EtalaseProduksi | null>(null);
+  const [sellMode, setSellMode] = useState<'habis' | 'sebagian'>('habis');
+  const [sellAmount, setSellAmount] = useState('');
+  const [sellPrice, setSellPrice] = useState('');
+  const [sellDate, setSellDate] = useState(new Date().toISOString().slice(0, 10));
+  const [sellBuyer, setSellBuyer] = useState('Penjualan Etalase MinaKarta');
+  const [sellError, setSellError] = useState<string | null>(null);
+  const [sellBusy, setSellBusy] = useState(false);
 
   // Add / Edit Stock Form State
   const [kategoriProduk, setKategoriProduk] = useState<KategoriProdukEnum>('Konsumsi');
@@ -115,7 +152,7 @@ export function DashboardPage() {
     text: string;
   } | null>(null);
 
-  // Realisasi Panen Form State
+  // Realisasi Panen Standalone Log Form State
   const [logKategori, setLogKategori] = useState<KategoriProdukEnum>('Konsumsi');
   const [logPembudidaya, setLogPembudidaya] = useState(activePokdakan?.nama_ketua ?? '');
   const [logKomoditas, setLogKomoditas] = useState<KomoditasEnum>('Nila');
@@ -125,7 +162,7 @@ export function DashboardPage() {
   const [logPembeli, setLogPembeli] = useState('');
   const [logMessage, setLogMessage] = useState<string | null>(null);
 
-  // Profile Edit State (Structured 6-row layout)
+  // Profile Edit State (with photo upload + capacity & segments enrichment)
   const [profTipePelaku, setProfTipePelaku] = useState<TipePelakuEnum>(
     activePokdakan?.tipe_pelaku ?? 'Kelompok'
   );
@@ -157,7 +194,34 @@ export function DashboardPage() {
   const [profLng, setProfLng] = useState<number>(
     activePokdakan?.longitude ?? PURWAKARTA_CENTER[1]
   );
+
+  // Enriched Profile Fields
+  const [profFotoUrl, setProfFotoUrl] = useState<string | null>(
+    activePokdakan?.foto_profil_url ?? null
+  );
+  const [profFotoUploading, setProfFotoUploading] = useState(false);
+  const [profFotoFeedback, setProfFotoFeedback] = useState<string | null>(null);
+  const [profSegmenUsaha, setProfSegmenUsaha] = useState<string[]>(
+    activePokdakan?.segmen_usaha ?? []
+  );
+  const [profKomoditasUtama, setProfKomoditasUtama] = useState<string[]>(
+    activePokdakan?.komoditas_utama ?? []
+  );
+  const [profJumlahWadah, setProfJumlahWadah] = useState<string>(
+    activePokdakan?.jumlah_wadah ? String(activePokdakan.jumlah_wadah) : ''
+  );
+  const [profLuasArea, setProfLuasArea] = useState<string>(
+    activePokdakan?.luas_area_m2 ? String(activePokdakan.luas_area_m2) : ''
+  );
+  const [profKapasitasProduksi, setProfKapasitasProduksi] = useState(
+    activePokdakan?.kapasitas_produksi ?? ''
+  );
+  const [profFasilitas, setProfFasilitas] = useState<string[]>(
+    activePokdakan?.fasilitas ?? []
+  );
+
   const [profStatus, setProfStatus] = useState<string | null>(null);
+  const [profBusy, setProfBusy] = useState(false);
 
   useEffect(() => {
     if (!activePokdakan) return;
@@ -182,6 +246,17 @@ export function DashboardPage() {
     setProfNomorSertifikat(activePokdakan.nomor_sertifikat ?? '');
     setProfLat(activePokdakan.latitude ?? PURWAKARTA_CENTER[0]);
     setProfLng(activePokdakan.longitude ?? PURWAKARTA_CENTER[1]);
+    setProfFotoUrl(activePokdakan.foto_profil_url ?? null);
+    setProfSegmenUsaha(activePokdakan.segmen_usaha ?? []);
+    setProfKomoditasUtama(activePokdakan.komoditas_utama ?? []);
+    setProfJumlahWadah(
+      activePokdakan.jumlah_wadah ? String(activePokdakan.jumlah_wadah) : ''
+    );
+    setProfLuasArea(
+      activePokdakan.luas_area_m2 ? String(activePokdakan.luas_area_m2) : ''
+    );
+    setProfKapasitasProduksi(activePokdakan.kapasitas_produksi ?? '');
+    setProfFasilitas(activePokdakan.fasilitas ?? []);
   }, [activePokdakan]);
 
   const myEtalase = useMemo(() => {
@@ -198,6 +273,22 @@ export function DashboardPage() {
     () => new Map(pokdakanList.map((p) => [p.id, p])),
     [pokdakanList]
   );
+
+  const profDesaOptions = useMemo(() => {
+    const base = getDesaByKecamatan(profKecamatan);
+    if (profDesa && !base.includes(profDesa)) {
+      return [profDesa, ...base];
+    }
+    return base;
+  }, [profKecamatan, profDesa]);
+
+  const pondDesaOptions = useMemo(() => {
+    const base = getDesaByKecamatan(kecamatanKolam);
+    if (desaKolam && !base.includes(desaKolam)) {
+      return [desaKolam, ...base];
+    }
+    return base;
+  }, [kecamatanKolam, desaKolam]);
 
   if (!session || !activePokdakan) {
     return (
@@ -217,6 +308,21 @@ export function DashboardPage() {
     );
   }
 
+  const completeness = calculateProfileCompleteness(activePokdakan);
+  const profileComplete = completeness.isComplete;
+  const activelyUpdating = isPokdakanActivelyUpdating(activePokdakan.id, etalaseList);
+  const activeStockCount = myEtalase.filter((e) => e.status_panen !== 'TERJUAL').length;
+
+  const openProfileSectionFromShortcut = () => {
+    setActiveTab('profil');
+    requestAnimationFrame(() => {
+      document.getElementById('profil-form-top')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    });
+  };
+
   const openCreateForm = () => {
     setEditingItemId(null);
     setKategoriProduk('Konsumsi');
@@ -234,7 +340,7 @@ export function DashboardPage() {
     setUseCustomPondInfo(false);
     setNoWaKontak('');
     setKecamatanKolam(activePokdakan.kecamatan);
-    setDesaKolam('');
+    setDesaKolam(activePokdakan.desa);
     setPondLat(activePokdakan.latitude ?? PURWAKARTA_CENTER[0]);
     setPondLng(activePokdakan.longitude ?? PURWAKARTA_CENTER[1]);
     setStockError(null);
@@ -267,7 +373,7 @@ export function DashboardPage() {
     setUseCustomPondInfo(hasCustom);
     setNoWaKontak(item.no_wa_kontak ?? '');
     setKecamatanKolam(item.kecamatan_kolam ?? activePokdakan.kecamatan);
-    setDesaKolam(item.desa_kolam ?? '');
+    setDesaKolam(item.desa_kolam ?? activePokdakan.desa);
     setPondLat(item.latitude ?? activePokdakan.latitude ?? PURWAKARTA_CENTER[0]);
     setPondLng(item.longitude ?? activePokdakan.longitude ?? PURWAKARTA_CENTER[1]);
 
@@ -275,6 +381,44 @@ export function DashboardPage() {
     setUploadStatus(null);
     setAiNotice(null);
     setShowStockForm(true);
+  };
+
+  const openDuplicateForm = (item: EtalaseProduksi) => {
+    setEditingItemId(null);
+    setKategoriProduk(item.kategori_produk ?? 'Konsumsi');
+    setNamaPembudidaya(item.nama_pembudidaya);
+    setKomoditas(item.komoditas);
+    setKomoditasLainnya(item.komoditas_lainnya ?? '');
+    setStatusPanen('ESTIMASI_PANEN');
+    setEstimasiJumlah(String(item.estimasi_tonase_kg));
+    setUkuranIkan(item.ukuran_ekor_per_kg);
+    setHargaPerUnit(item.harga_per_kg ? String(item.harga_per_kg) : '');
+    setTanggalPanen(shiftIsoDateDays(item.tanggal_perkiraan_panen, 90));
+    setKeterangan(item.keterangan ?? '');
+    setExistingFotoUrl(item.foto_url);
+    setCompressedImage(null);
+
+    const hasCustom = Boolean(
+      item.no_wa_kontak ||
+        item.kecamatan_kolam ||
+        item.desa_kolam ||
+        (item.latitude && item.longitude)
+    );
+    setUseCustomPondInfo(hasCustom);
+    setNoWaKontak(item.no_wa_kontak ?? '');
+    setKecamatanKolam(item.kecamatan_kolam ?? activePokdakan.kecamatan);
+    setDesaKolam(item.desa_kolam ?? activePokdakan.desa);
+    setPondLat(item.latitude ?? activePokdakan.latitude ?? PURWAKARTA_CENTER[0]);
+    setPondLng(item.longitude ?? activePokdakan.longitude ?? PURWAKARTA_CENTER[1]);
+
+    setStockError(null);
+    setUploadStatus(null);
+    setAiNotice({
+      type: 'success',
+      text: 'Data diduplikasi untuk siklus berikutnya (+90 hari). Sesuaikan tanggal atau tonase lalu simpan.',
+    });
+    setShowStockForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleCategorySwitch = (nextCategory: KategoriProdukEnum) => {
@@ -302,6 +446,35 @@ export function DashboardPage() {
     } catch (err) {
       setUploadStatus(null);
       setStockError(err instanceof Error ? err.message : 'Gagal memproses foto.');
+    }
+  };
+
+  const handleProfilePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setProfFotoFeedback(null);
+    setProfStatus(null);
+    setProfFotoUploading(true);
+
+    try {
+      const result = await compressImageToJpeg(file, 1000, 0.8);
+      const compressedKb = Math.max(1, Math.round(result.compressedBytes / 1024));
+      const newUrl = await uploadPokdakanProfilePhoto(
+        activePokdakan.id,
+        result,
+        activePokdakan.foto_profil_url ?? profFotoUrl
+      );
+      setProfFotoUrl(newUrl);
+      await savePokdakanProfile(activePokdakan.id, { foto_profil_url: newUrl });
+      setProfFotoFeedback(
+        `Foto lokasi berhasil diperbarui (${compressedKb} KB) dan file lama otomatis dibersihkan.`
+      );
+    } catch (err) {
+      setProfFotoFeedback(
+        err instanceof Error ? err.message : 'Gagal mengunggah foto profil kelompok.'
+      );
+    } finally {
+      setProfFotoUploading(false);
     }
   };
 
@@ -444,20 +617,67 @@ export function DashboardPage() {
     }
   };
 
-  const handleMarkSold = async (itemId: string) => {
-    const target = myEtalase.find((e) => e.id === itemId);
-    await updateEtalase(itemId, { status_panen: 'TERJUAL' });
-    if (target) {
+  const openSellModal = (item: EtalaseProduksi) => {
+    setSellTargetItem(item);
+    setSellMode('habis');
+    setSellAmount(String(item.estimasi_tonase_kg));
+    setSellPrice(item.harga_per_kg ? String(item.harga_per_kg) : '');
+    setSellDate(new Date().toISOString().slice(0, 10));
+    setSellBuyer('Penjualan Etalase MinaKarta');
+    setSellError(null);
+  };
+
+  const handleSubmitSellModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sellTargetItem) return;
+    setSellError(null);
+
+    const cat = sellTargetItem.kategori_produk ?? 'Konsumsi';
+    const unitLabel = cat === 'Benih' ? 'Ekor' : 'Kg';
+    const parsedSold = Number(sellAmount);
+
+    if (!Number.isFinite(parsedSold) || parsedSold <= 0) {
+      setSellError(`Jumlah terjual harus lebih dari 0 ${unitLabel}.`);
+      return;
+    }
+
+    if (sellMode === 'sebagian' && parsedSold >= sellTargetItem.estimasi_tonase_kg) {
+      setSellError(
+        `Untuk Panen Sebagian, jumlah terjual harus kurang dari total stok (${formatStockQuantity(sellTargetItem.estimasi_tonase_kg, cat)}). Gunakan opsi "Terjual Habis" jika seluruh stok habis.`
+      );
+      return;
+    }
+
+    if (!sellBuyer.trim()) {
+      setSellError('Pembeli / tujuan pasar wajib diisi.');
+      return;
+    }
+
+    setSellBusy(true);
+    try {
+      if (sellMode === 'habis') {
+        await updateEtalase(sellTargetItem.id, { status_panen: 'TERJUAL' });
+      } else {
+        const sisaStok = Number((sellTargetItem.estimasi_tonase_kg - parsedSold).toFixed(2));
+        await updateEtalase(sellTargetItem.id, { estimasi_tonase_kg: sisaStok });
+      }
+
       await addHarvestLog({
         pokdakan_id: activePokdakan.id,
-        nama_pembudidaya: target.nama_pembudidaya,
-        kategori_produk: target.kategori_produk ?? 'Konsumsi',
-        komoditas: target.komoditas,
-        berat_terjual_kg: target.estimasi_tonase_kg,
-        harga_jual_per_kg: target.harga_per_kg,
-        tanggal_panen: new Date().toISOString().slice(0, 10),
-        pembeli_tujuan: 'Penjualan Etalase MinaKarta',
+        nama_pembudidaya: sellTargetItem.nama_pembudidaya,
+        kategori_produk: cat,
+        komoditas: sellTargetItem.komoditas,
+        berat_terjual_kg: parsedSold,
+        harga_jual_per_kg: sellPrice ? Number(sellPrice) : null,
+        tanggal_panen: sellDate,
+        pembeli_tujuan: sellBuyer.trim(),
       });
+
+      setSellTargetItem(null);
+    } catch (err) {
+      setSellError(err instanceof Error ? err.message : 'Gagal mencatat realisasi panen.');
+    } finally {
+      setSellBusy(false);
     }
   };
 
@@ -514,25 +734,43 @@ export function DashboardPage() {
       return;
     }
 
-    await savePokdakanProfile(activePokdakan.id, {
-      tipe_pelaku: profTipePelaku,
-      nama_kelompok: profNama.trim(),
-      nama_ketua: profKetua.trim(),
-      no_wa: normalizedWa,
-      kecamatan: profKecamatan,
-      desa: profDesa.trim(),
-      alamat_lengkap: profAlamatLengkap.trim() || null,
-      tanggal_terdata: profTanggalTerdata || null,
-      jenis_kolam: profKolam,
-      sertifikasi: profSertifikasi,
-      nomor_sertifikat:
-        profSertifikasi !== 'Belum Ada' && profNomorSertifikat.trim()
-          ? profNomorSertifikat.trim()
-          : null,
-      latitude: profLat,
-      longitude: profLng,
-    });
-    setProfStatus('Profil kelompok, sertifikasi, dan lokasi peta berhasil diperbarui.');
+    setProfBusy(true);
+    try {
+      await savePokdakanProfile(activePokdakan.id, {
+        tipe_pelaku: profTipePelaku,
+        nama_kelompok: profNama.trim(),
+        nama_ketua: profKetua.trim(),
+        no_wa: normalizedWa,
+        kecamatan: profKecamatan,
+        desa: profDesa.trim(),
+        alamat_lengkap: profAlamatLengkap.trim() || null,
+        tanggal_terdata: profTanggalTerdata || null,
+        jenis_kolam: profKolam,
+        sertifikasi: profSertifikasi,
+        nomor_sertifikat:
+          profSertifikasi !== 'Belum Ada' && profNomorSertifikat.trim()
+            ? profNomorSertifikat.trim()
+            : null,
+        latitude: profLat,
+        longitude: profLng,
+        foto_profil_url: profFotoUrl,
+        segmen_usaha: profSegmenUsaha,
+        komoditas_utama: profKomoditasUtama,
+        jumlah_wadah: profJumlahWadah ? Number(profJumlahWadah) : null,
+        luas_area_m2: profLuasArea ? Number(profLuasArea) : null,
+        kapasitas_produksi: profKapasitasProduksi.trim() || null,
+        fasilitas: profFasilitas,
+      });
+      setProfStatus(
+        'Profil kelompok, foto, kapasitas usaha, sertifikasi, dan lokasi peta berhasil diperbarui.'
+      );
+    } catch (saveErr) {
+      setProfStatus(
+        saveErr instanceof Error ? saveErr.message : 'Gagal memperbarui profil kelompok.'
+      );
+    } finally {
+      setProfBusy(false);
+    }
   };
 
   return (
@@ -573,7 +811,130 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* Inline PWA Install Banner inside Dashboard (auto-hides if already standalone/unsupported) */}
+      {/* Kartu Progress Persentase Kelengkapan Profil (0% - 100%) */}
+      {completeness.percentage < 100 ? (
+        <section
+          aria-label="Kelengkapan Profil Pembudidaya"
+          className="rounded-3xl border border-emerald-200 bg-white p-5 sm:p-6 shadow-xs space-y-4"
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="text-xs font-semibold text-[#133A2C]">
+                Lengkapi Profil untuk Meraih Lencana Kepercayaan Pembeli
+              </p>
+              <h2 className="mt-0.5 text-2xl sm:text-3xl font-extrabold text-[#133A2C] font-mono-tabular">
+                Kelengkapan Profil: {completeness.percentage}%
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={openProfileSectionFromShortcut}
+              className="inline-flex items-center gap-1.5 self-start sm:self-auto rounded-xl bg-[#133A2C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1a4e3b] whitespace-nowrap"
+            >
+              <span>Lengkapi Sekarang</span>
+              <ArrowRight className="h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div
+            role="progressbar"
+            aria-valuenow={completeness.percentage}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label={`Kelengkapan profil ${completeness.percentage} persen`}
+            className="h-3 w-full overflow-hidden rounded-full bg-slate-100"
+          >
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#133A2C] to-[#22C55E] transition-all duration-300"
+              style={{ width: `${completeness.percentage}%` }}
+            />
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold text-slate-600 mb-2">
+              Klik item yang belum lengkap untuk langsung menuju pengisian:
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {completeness.missingItems.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={openProfileSectionFromShortcut}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-[#E8F3E8] px-3 py-2 text-xs font-semibold text-[#133A2C] transition-colors hover:bg-[#d5ebd6]"
+                >
+                  <span>{item.actionLabel}</span>
+                  <ArrowRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      ) : (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-[#E8F3E8] px-5 py-3.5 text-sm text-[#133A2C]"
+        >
+          <div className="flex items-center gap-2.5">
+            <Award className="h-5 w-5 text-[#16A34A] shrink-0" aria-hidden="true" />
+            <p className="text-xs sm:text-sm font-medium">
+              <strong className="font-bold">Selamat! Profil Anda telah lengkap 100%.</strong>{' '}
+              Lencana hijau &ldquo;Profil Lengkap 100%&rdquo; kini aktif di direktori dan etalase
+              publik.
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#16A34A] px-3 py-1 text-xs font-bold text-white whitespace-nowrap">
+            <Award className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Profil Lengkap 100%</span>
+          </span>
+        </div>
+      )}
+
+      {/* Private Activity Stats & Automatic Badges Strip */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5 shadow-xs">
+          <p className="text-xs text-slate-500">Halaman Profil Dilihat</p>
+          <p className="mt-1 flex items-center gap-2 text-xl font-extrabold text-[#133A2C] font-mono-tabular">
+            <Eye className="h-4 w-4 text-[#22C55E]" aria-hidden="true" />
+            <span>{activePokdakan.jumlah_dilihat ?? 0} kali</span>
+          </p>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5 shadow-xs">
+          <p className="text-xs text-slate-500">Penawaran Stok Aktif</p>
+          <p className="mt-1 text-xl font-extrabold text-[#133A2C] font-mono-tabular">
+            {activeStockCount} stok
+          </p>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5 shadow-xs">
+          <p className="text-xs text-slate-500">Catatan Panen Terjual</p>
+          <p className="mt-1 text-xl font-extrabold text-slate-900 font-mono-tabular">
+            {myLogs.length} catatan
+          </p>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5 shadow-xs flex flex-col justify-center gap-1.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold">
+            <Award
+              className={`h-4 w-4 ${profileComplete ? 'text-[#16A34A]' : 'text-amber-500'}`}
+              aria-hidden="true"
+            />
+            <span className={profileComplete ? 'text-[#133A2C]' : 'text-amber-800'}>
+              {profileComplete
+                ? 'Profil Lengkap 100%'
+                : `Kelengkapan Profil ${completeness.percentage}%`}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 text-xs font-semibold">
+            <CheckCircle2
+              className={`h-4 w-4 ${activelyUpdating ? 'text-[#16A34A]' : 'text-slate-400'}`}
+              aria-hidden="true"
+            />
+            <span className={activelyUpdating ? 'text-[#133A2C]' : 'text-slate-500'}>
+              {activelyUpdating ? 'Lencana: Aktif Update' : 'Perbarui stok rutin'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Inline PWA Install Banner inside Dashboard */}
       <PWAInstallBanner variant="inline" />
 
       {/* Activation Status Banner when is_verified === false */}
@@ -637,7 +998,7 @@ export function DashboardPage() {
               : 'text-slate-600 hover:bg-slate-50 hover:text-[#133A2C]'
           }`}
         >
-          Profil, Sertifikasi &amp; Lokasi
+          Profil Kelompok, Foto &amp; Kapasitas
         </button>
       </div>
 
@@ -672,11 +1033,9 @@ export function DashboardPage() {
                 </h2>
               </div>
 
-              {/* Kategori Produk Selector at Top of Form */}
+              {/* Kategori Produk Selector */}
               <div>
-                <p className="text-xs font-semibold text-slate-700 mb-2">
-                  Pilih Kategori Produk
-                </p>
+                <p className="text-xs font-semibold text-slate-700 mb-2">Pilih Kategori Produk</p>
                 <div
                   role="radiogroup"
                   aria-label="Kategori Produk"
@@ -819,9 +1178,7 @@ export function DashboardPage() {
                     min={1}
                     value={estimasiJumlah}
                     onChange={(e) => setEstimasiJumlah(e.target.value)}
-                    placeholder={
-                      kategoriProduk === 'Benih' ? 'Contoh: 15000' : 'Contoh: 1500'
-                    }
+                    placeholder={kategoriProduk === 'Benih' ? 'Contoh: 15000' : 'Contoh: 1500'}
                     className="mt-1 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm font-mono-tabular focus:border-[#133A2C] focus:bg-white focus:outline-none"
                   />
                 </div>
@@ -842,9 +1199,7 @@ export function DashboardPage() {
                     value={ukuranIkan}
                     onChange={(e) => setUkuranIkan(e.target.value)}
                     placeholder={
-                      kategoriProduk === 'Benih'
-                        ? 'Contoh: 5-7 cm'
-                        : 'Contoh: 8-10 ekor/kg'
+                      kategoriProduk === 'Benih' ? 'Contoh: 5-7 cm' : 'Contoh: 8-10 ekor/kg'
                     }
                     className="mt-1 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm focus:border-[#133A2C] focus:bg-white focus:outline-none"
                   />
@@ -866,9 +1221,7 @@ export function DashboardPage() {
                     value={hargaPerUnit}
                     onChange={(e) => setHargaPerUnit(e.target.value)}
                     placeholder={
-                      kategoriProduk === 'Benih'
-                        ? 'Contoh: 150'
-                        : 'Kosongkan jika nego WA'
+                      kategoriProduk === 'Benih' ? 'Contoh: 150' : 'Kosongkan jika nego WA'
                     }
                     className="mt-1 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm font-mono-tabular focus:border-[#133A2C] focus:bg-white focus:outline-none"
                   />
@@ -945,7 +1298,7 @@ export function DashboardPage() {
                 </div>
               </div>
 
-              {/* Optional Pond-Specific Location & WA Contact Collapsible */}
+              {/* Optional Pond-Specific Location & WA Contact */}
               <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4 space-y-4">
                 <label className="flex cursor-pointer items-center gap-2.5 text-sm font-semibold text-[#133A2C]">
                   <input
@@ -989,7 +1342,11 @@ export function DashboardPage() {
                         <select
                           id="stok-kecamatan-kolam"
                           value={kecamatanKolam}
-                          onChange={(e) => setKecamatanKolam(e.target.value)}
+                          onChange={(e) => {
+                            const nextKec = e.target.value;
+                            setKecamatanKolam(nextKec);
+                            setDesaKolam(getDesaByKecamatan(nextKec)[0] ?? '');
+                          }}
                           className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm focus:border-[#133A2C] focus:outline-none"
                         >
                           {KECAMATAN_PURWAKARTA.map((kec) => (
@@ -1006,14 +1363,19 @@ export function DashboardPage() {
                         >
                           Desa Kolam
                         </label>
-                        <input
+                        <select
                           id="stok-desa-kolam"
-                          type="text"
                           value={desaKolam}
                           onChange={(e) => setDesaKolam(e.target.value)}
-                          placeholder={activePokdakan.desa}
                           className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm focus:border-[#133A2C] focus:outline-none"
-                        />
+                        >
+                          <option value="">Pilih Desa / Kelurahan</option>
+                          {pondDesaOptions.map((d) => (
+                            <option key={d} value={d}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
 
@@ -1118,7 +1480,7 @@ export function DashboardPage() {
                 return (
                   <div
                     key={item.id}
-                    className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:flex-row md:items-center md:justify-between"
+                    className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between"
                   >
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1169,6 +1531,16 @@ export function DashboardPage() {
                       {item.status_panen !== 'TERJUAL' && (
                         <button
                           type="button"
+                          onClick={() => setPosterItem(item)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#133A2C]/25 bg-[#133A2C] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1a4e3b] whitespace-nowrap"
+                        >
+                          <Share2 className="h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
+                          <span>Buat Poster Status WA</span>
+                        </button>
+                      )}
+                      {item.status_panen !== 'TERJUAL' && (
+                        <button
+                          type="button"
                           disabled={isRefreshing}
                           onClick={() => handleRefreshStock(item.id)}
                           className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-[#E8F3E8] px-3 py-2 text-xs font-semibold text-[#133A2C] hover:bg-[#d8ecd9] disabled:opacity-50 whitespace-nowrap"
@@ -1184,29 +1556,28 @@ export function DashboardPage() {
                       )}
                       <button
                         type="button"
+                        onClick={() => openDuplicateForm(item)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Duplikat</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openEditForm(item)}
                         className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-[#133A2C] hover:bg-slate-50 whitespace-nowrap"
                       >
                         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Edit</span>
                       </button>
-                      {item.status_panen !== 'SIAP_PANEN' && item.status_panen !== 'TERJUAL' && (
-                        <button
-                          type="button"
-                          onClick={() => updateEtalase(item.id, { status_panen: 'SIAP_PANEN' })}
-                          className="rounded-xl border border-[#22C55E]/40 bg-[#E8F3E8] px-3 py-2 text-xs font-semibold text-[#133A2C] hover:bg-[#d8ecd9] whitespace-nowrap"
-                        >
-                          Tandai Siap Panen
-                        </button>
-                      )}
                       {item.status_panen !== 'TERJUAL' && (
                         <button
                           type="button"
-                          onClick={() => handleMarkSold(item.id)}
+                          onClick={() => openSellModal(item)}
                           className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5 text-[#133A2C]" aria-hidden="true" />
-                          <span>Tandai Terjual</span>
+                          <span>Catat Terjual</span>
                         </button>
                       )}
                       <button
@@ -1259,7 +1630,6 @@ export function DashboardPage() {
               Catat Terjual / Realisasi Panen Baru
             </h2>
 
-            {/* Kategori Produk Toggle for Log Form */}
             <div
               role="radiogroup"
               aria-label="Kategori Produk Realisasi"
@@ -1339,9 +1709,7 @@ export function DashboardPage() {
               </div>
               <div>
                 <label htmlFor="log-berat" className="block text-xs font-semibold text-slate-700">
-                  {logKategori === 'Benih'
-                    ? 'Jumlah Terjual (Ekor)'
-                    : 'Berat Terjual (Kg)'}
+                  {logKategori === 'Benih' ? 'Jumlah Terjual (Ekor)' : 'Berat Terjual (Kg)'}
                 </label>
                 <input
                   id="log-berat"
@@ -1472,20 +1840,21 @@ export function DashboardPage() {
         </div>
       )}
 
-      {/* TAB 3: Profil Kelompok, Sertifikasi & Koordinat (3-Col Responsive Grid + Map Picker + QR Card) */}
+      {/* TAB 3: Profil Kelompok, Foto Lokasi + Auto-Delete, Kapasitas & Koordinat */}
       {activeTab === 'profil' && (
         <form
+          id="profil-form-top"
           onSubmit={handleSaveProfile}
-          className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm space-y-5"
+          className="scroll-mt-20 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm space-y-6"
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-lg font-bold text-[#133A2C]">
-                Profil, Sertifikasi &amp; Titik Lokasi Pokdakan
+                Profil, Foto Lokasi, Kapasitas &amp; Titik Peta Pokdakan
               </h2>
               <p className="text-xs text-slate-500">
-                Perbarui identitas usaha, kontak WhatsApp utama, sertifikasi CPIB/CBIB, dan titik
-                koordinat peta.
+                Lengkapi foto kolam, segmen usaha, kapasitas, sertifikasi CPIB/CBIB, dan titik
+                koordinat untuk mendapatkan lencana &ldquo;Profil Lengkap&rdquo;.
               </p>
             </div>
             <button
@@ -1503,6 +1872,66 @@ export function DashboardPage() {
               {profStatus}
             </p>
           )}
+
+          {/* Foto Lokasi / Identitas Kelompok Upload + Auto-Delete Old File */}
+          <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+              <div className="relative h-28 w-full sm:w-44 shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-gradient-to-br from-[#133A2C] to-[#1e5943] flex items-center justify-center text-white">
+                {profFotoUrl ? (
+                  <img
+                    src={profFotoUrl}
+                    alt={`Foto lokasi ${activePokdakan.nama_kelompok}`}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center gap-1 text-center px-3">
+                    <Camera className="h-6 w-6 text-[#4ade80]" aria-hidden="true" />
+                    <span className="text-[11px] font-medium text-emerald-100">
+                      Belum ada foto lokasi
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div className="flex-1 space-y-2">
+                <p className="text-sm font-bold text-[#133A2C]">
+                  Foto Lokasi / Identitas Kelompok
+                </p>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Tampil sebagai gambar utama di Direktori Pokdakan dan halaman profil publik Anda.
+                  Foto baru otomatis dikompresi (maks. 1000px) dan file foto lama otomatis dihapus.
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label
+                    htmlFor="prof-foto-upload"
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#133A2C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1a4e3b]"
+                  >
+                    {profFotoUploading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Camera className="h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
+                    )}
+                    <span>
+                      {profFotoUploading ? 'Mengunggah...' : 'Ganti Foto Lokasi / Kelompok'}
+                    </span>
+                    <input
+                      id="prof-foto-upload"
+                      type="file"
+                      accept="image/*"
+                      disabled={profFotoUploading}
+                      onChange={handleProfilePhotoSelect}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+                {profFotoFeedback && (
+                  <p className="text-xs font-medium text-[#133A2C]" role="status">
+                    {profFotoFeedback}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
 
           {/* Identitas Usaha (3 Kolom) */}
           <div className="grid gap-4 md:grid-cols-3">
@@ -1534,11 +1963,6 @@ export function DashboardPage() {
                 required
                 value={profNama}
                 onChange={(e) => setProfNama(e.target.value)}
-                placeholder={
-                  profTipePelaku === 'Kelompok'
-                    ? 'Contoh: Mulya Berkah Citarum'
-                    : 'Contoh: Mina Jaya Farm'
-                }
                 className="mt-1 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm"
               />
             </div>
@@ -1558,7 +1982,7 @@ export function DashboardPage() {
             </div>
           </div>
 
-          {/* Wilayah, Tanggal & Kontak (3 Kolom + 3 Kolom) */}
+          {/* Wilayah Dependent Dropdown, Tanggal & Kontak */}
           <div className="grid gap-4 md:grid-cols-3">
             <div>
               <label htmlFor="prof-kec" className="block text-xs font-semibold text-slate-700">
@@ -1567,7 +1991,11 @@ export function DashboardPage() {
               <select
                 id="prof-kec"
                 value={profKecamatan}
-                onChange={(e) => setProfKecamatan(e.target.value)}
+                onChange={(e) => {
+                  const nextKec = e.target.value;
+                  setProfKecamatan(nextKec);
+                  setProfDesa(getDesaByKecamatan(nextKec)[0] ?? '');
+                }}
                 className="mt-1 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm"
               >
                 {KECAMATAN_PURWAKARTA.map((k) => (
@@ -1582,14 +2010,20 @@ export function DashboardPage() {
               <label htmlFor="prof-desa" className="block text-xs font-semibold text-slate-700">
                 Desa / Kelurahan <span className="text-red-600">*</span>
               </label>
-              <input
+              <select
                 id="prof-desa"
-                type="text"
                 required
                 value={profDesa}
                 onChange={(e) => setProfDesa(e.target.value)}
                 className="mt-1 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm"
-              />
+              >
+                <option value="">Pilih Desa / Kelurahan</option>
+                {profDesaOptions.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -1606,7 +2040,7 @@ export function DashboardPage() {
             </div>
           </div>
 
-          {/* Sertifikasi, Jenis Wadah & WA (2+2 / 3 Kolom) */}
+          {/* Sertifikasi, Jenis Wadah & WA */}
           <div className="grid gap-4 md:grid-cols-4">
             <div>
               <label htmlFor="prof-wa" className="block text-xs font-semibold text-slate-700">
@@ -1700,7 +2134,157 @@ export function DashboardPage() {
             />
           </div>
 
-          {/* Peta & Koordinat (7:5 Split) */}
+          {/* Form Pengayaan Kapasitas & Usaha */}
+          <div className="border-t border-slate-200 pt-5 space-y-5">
+            <div>
+              <h3 className="text-sm font-bold text-[#133A2C]">
+                Kapasitas Produksi, Segmen Usaha &amp; Fasilitas Layanan
+              </h3>
+              <p className="text-xs text-slate-500">
+                Informasi ini membantu pembeli partai besar, hotel, atau pembudidaya lain menemukan
+                spesifikasi unit Anda.
+              </p>
+            </div>
+
+            {/* Segmen Usaha Utama */}
+            <div>
+              <p className="text-xs font-semibold text-slate-700 mb-2">Segmen Usaha Utama</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {SEGMEN_USAHA_OPTIONS.map((seg) => {
+                  const checked = profSegmenUsaha.includes(seg);
+                  return (
+                    <label
+                      key={seg}
+                      className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors ${
+                        checked
+                          ? 'border-[#133A2C] bg-[#E8F3E8] text-[#133A2C]'
+                          : 'border-slate-200 bg-[#F8FAFC] text-slate-700 hover:bg-white'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => setProfSegmenUsaha((prev) => toggleArrayValue(prev, seg))}
+                        className="h-4 w-4 rounded border-slate-300 text-[#133A2C] focus:ring-[#133A2C]"
+                      />
+                      <span>{seg}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Komoditas Utama */}
+            <div>
+              <p className="text-xs font-semibold text-slate-700 mb-2">Komoditas Utama</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                {KOMODITAS_UTAMA_OPTIONS.map((kom) => {
+                  const checked = profKomoditasUtama.includes(kom);
+                  return (
+                    <label
+                      key={kom}
+                      className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                        checked
+                          ? 'border-[#133A2C] bg-[#E8F3E8] text-[#133A2C]'
+                          : 'border-slate-200 bg-[#F8FAFC] text-slate-700 hover:bg-white'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setProfKomoditasUtama((prev) => toggleArrayValue(prev, kom))
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-[#133A2C] focus:ring-[#133A2C]"
+                      />
+                      <span>{kom}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Skala & Kapasitas */}
+            <div className="grid gap-4 md:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="prof-wadah"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Jumlah Kolam / Petak KJA
+                </label>
+                <input
+                  id="prof-wadah"
+                  type="number"
+                  min={0}
+                  value={profJumlahWadah}
+                  onChange={(e) => setProfJumlahWadah(e.target.value)}
+                  placeholder="Contoh: 12"
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm font-mono-tabular"
+                />
+              </div>
+              <div>
+                <label htmlFor="prof-luas" className="block text-xs font-semibold text-slate-700">
+                  Luas Area Budidaya (m²)
+                </label>
+                <input
+                  id="prof-luas"
+                  type="number"
+                  min={0}
+                  value={profLuasArea}
+                  onChange={(e) => setProfLuasArea(e.target.value)}
+                  placeholder="Contoh: 1500"
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm font-mono-tabular"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="prof-kapasitas"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Estimasi Kapasitas Produksi
+                </label>
+                <input
+                  id="prof-kapasitas"
+                  type="text"
+                  value={profKapasitasProduksi}
+                  onChange={(e) => setProfKapasitasProduksi(e.target.value)}
+                  placeholder="Contoh: 2 Ton / Siklus atau 50.000 Ekor / Bulan"
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm"
+                />
+              </div>
+            </div>
+
+            {/* Fasilitas Layanan */}
+            <div>
+              <p className="text-xs font-semibold text-slate-700 mb-2">Fasilitas Layanan</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {FASILITAS_OPTIONS.map((fas) => {
+                  const checked = profFasilitas.includes(fas);
+                  return (
+                    <label
+                      key={fas}
+                      className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors ${
+                        checked
+                          ? 'border-[#133A2C] bg-[#E8F3E8] text-[#133A2C]'
+                          : 'border-slate-200 bg-[#F8FAFC] text-slate-700 hover:bg-white'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => setProfFasilitas((prev) => toggleArrayValue(prev, fas))}
+                        className="h-4 w-4 rounded border-slate-300 text-[#133A2C] focus:ring-[#133A2C]"
+                      />
+                      <span>{fas}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Peta & Koordinat */}
           <div className="border-t border-slate-100 pt-4">
             <LokasiPetaPicker
               latitude={profLat}
@@ -1716,13 +2300,203 @@ export function DashboardPage() {
           <div className="flex justify-end pt-2">
             <button
               type="submit"
-              className="rounded-xl bg-[#133A2C] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#1a4e3b]"
+              disabled={profBusy}
+              className="rounded-xl bg-[#133A2C] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#1a4e3b] disabled:opacity-50"
             >
-              Simpan Perubahan Profil
+              {profBusy ? 'Menyimpan...' : 'Simpan Perubahan Profil'}
             </button>
           </div>
         </form>
       )}
+
+      {/* Modal Catat Terjual / Panen Sebagian */}
+      {sellTargetItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sell-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+        >
+          <div className="relative w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
+            <button
+              type="button"
+              onClick={() => setSellTargetItem(null)}
+              aria-label="Tutup modal catat terjual"
+              className="absolute right-4 top-4 inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <h2 id="sell-modal-title" className="text-lg font-extrabold text-[#133A2C] pr-8">
+              Catat Terjual / Realisasi Panen
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              {sellTargetItem.komoditas} ({sellTargetItem.ukuran_ekor_per_kg}) · Stok tercatat:{' '}
+              <strong className="font-mono-tabular text-slate-800">
+                {formatStockQuantity(
+                  sellTargetItem.estimasi_tonase_kg,
+                  sellTargetItem.kategori_produk ?? 'Konsumsi'
+                )}
+              </strong>
+            </p>
+
+            <form onSubmit={handleSubmitSellModal} className="mt-4 space-y-4">
+              <div
+                role="radiogroup"
+                aria-label="Mode pencatatan penjualan"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={sellMode === 'habis'}
+                  onClick={() => {
+                    setSellMode('habis');
+                    setSellAmount(String(sellTargetItem.estimasi_tonase_kg));
+                    setSellError(null);
+                  }}
+                  className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold transition-colors ${
+                    sellMode === 'habis'
+                      ? 'border-[#133A2C] bg-[#E8F3E8] text-[#133A2C]'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  Terjual Habis (Tutup Stok)
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={sellMode === 'sebagian'}
+                  onClick={() => {
+                    setSellMode('sebagian');
+                    const half = Math.max(1, Math.floor(sellTargetItem.estimasi_tonase_kg / 2));
+                    setSellAmount(String(half));
+                    setSellError(null);
+                  }}
+                  className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold transition-colors ${
+                    sellMode === 'sebagian'
+                      ? 'border-[#133A2C] bg-[#E8F3E8] text-[#133A2C]'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  Panen Sebagian (Kurangi Sisa Stok)
+                </button>
+              </div>
+
+              {sellError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800"
+                >
+                  {sellError}
+                </div>
+              )}
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="sell-amount"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Volume Terjual (
+                    {(sellTargetItem.kategori_produk ?? 'Konsumsi') === 'Benih' ? 'Ekor' : 'Kg'})
+                  </label>
+                  <input
+                    id="sell-amount"
+                    type="number"
+                    required
+                    min={1}
+                    value={sellAmount}
+                    onChange={(e) => setSellAmount(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm font-mono-tabular"
+                  />
+                  {sellMode === 'sebagian' && Number(sellAmount) > 0 && (
+                    <p className="mt-1 text-[11px] font-medium text-[#133A2C]">
+                      Sisa stok di etalase:{' '}
+                      <span className="font-mono-tabular font-bold">
+                        {formatStockQuantity(
+                          Math.max(0, sellTargetItem.estimasi_tonase_kg - Number(sellAmount)),
+                          sellTargetItem.kategori_produk ?? 'Konsumsi'
+                        )}
+                      </span>
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label htmlFor="sell-price" className="block text-xs font-semibold text-slate-700">
+                    Harga Jual (Rp / satuan, opsional)
+                  </label>
+                  <input
+                    id="sell-price"
+                    type="number"
+                    min={0}
+                    value={sellPrice}
+                    onChange={(e) => setSellPrice(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm font-mono-tabular"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="sell-date" className="block text-xs font-semibold text-slate-700">
+                    Tanggal Panen
+                  </label>
+                  <input
+                    id="sell-date"
+                    type="date"
+                    required
+                    value={sellDate}
+                    onChange={(e) => setSellDate(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm font-mono-tabular"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="sell-buyer" className="block text-xs font-semibold text-slate-700">
+                    Pembeli / Tujuan Pasar
+                  </label>
+                  <input
+                    id="sell-buyer"
+                    type="text"
+                    required
+                    value={sellBuyer}
+                    onChange={(e) => setSellBuyer(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setSellTargetItem(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={sellBusy}
+                  className="rounded-xl bg-[#133A2C] px-5 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#1a4e3b] disabled:opacity-50"
+                >
+                  {sellBusy
+                    ? 'Menyimpan...'
+                    : sellMode === 'habis'
+                      ? 'Konfirmasi Terjual Habis'
+                      : 'Catat Panen Sebagian'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Poster Status WA */}
+      <PosterStatusWAModal
+        item={posterItem}
+        pokdakan={activePokdakan}
+        onClose={() => setPosterItem(null)}
+      />
 
       {/* Modal Kartu Profil Digital & QR Code */}
       <KartuQRPokdakan

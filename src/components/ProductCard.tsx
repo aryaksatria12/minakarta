@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Calendar, MapPin, MessageCircle, Scale, User } from 'lucide-react';
+import { AlertTriangle, Calendar, Heart, MapPin, MessageCircle, Scale, User } from 'lucide-react';
+import { useBookmarks } from '../hooks/useBookmarks';
 import {
   buildWhatsAppUrl,
   formatHargaPerUnit,
@@ -22,6 +23,8 @@ interface ProductCardProps {
 
 export function ProductCard({ item }: ProductCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
+  const { isEtalaseSaved, toggleEtalaseBookmark } = useBookmarks();
+  const isSaved = isEtalaseSaved(item.id);
 
   const category = item.kategori_produk ?? 'Konsumsi';
   const isBenih = category === 'Benih';
@@ -46,7 +49,7 @@ export function ProductCard({ item }: ProductCardProps) {
 
   return (
     <article className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-transform duration-200 hover:-translate-y-0.5">
-      {/* 4:3 Image Frame with corner status tag & category tag */}
+      {/* 4:3 Image Frame with corner status tag, category tag & buyer bookmark button */}
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#E8F3E8]">
         {item.foto_url && !imgFailed ? (
           <img
@@ -69,7 +72,7 @@ export function ProductCard({ item }: ProductCardProps) {
           </div>
         )}
 
-        <div className="absolute left-3 top-3 flex flex-wrap items-center gap-1.5">
+        <div className="absolute left-3 top-3 flex flex-wrap items-center gap-1.5 pr-12">
           <StatusLabel status={item.status_panen} overlay />
           <span
             className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-semibold shadow-sm ${
@@ -81,6 +84,21 @@ export function ProductCard({ item }: ProductCardProps) {
             {isBenih ? 'Benih' : 'Konsumsi'}
           </span>
         </div>
+
+        <button
+          type="button"
+          onClick={() => toggleEtalaseBookmark(item.id)}
+          aria-pressed={isSaved}
+          aria-label={isSaved ? 'Hapus dari stok tersimpan' : 'Simpan stok ke favorit'}
+          title={isSaved ? 'Tersimpan' : 'Simpan stok'}
+          className={`absolute right-3 top-3 inline-flex h-9 w-9 items-center justify-center rounded-full border shadow-sm backdrop-blur-xs transition-colors ${
+            isSaved
+              ? 'border-rose-200 bg-white text-rose-600'
+              : 'border-white/70 bg-white/90 text-slate-600 hover:text-rose-600'
+          }`}
+        >
+          <Heart className={`h-4 w-4 ${isSaved ? 'fill-rose-500 text-rose-500' : ''}`} aria-hidden="true" />
+        </button>
       </div>
 
       {/* Card Content */}

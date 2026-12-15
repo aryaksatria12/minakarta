@@ -1,14 +1,20 @@
 import { Link } from 'react-router-dom';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, MapPin } from 'lucide-react';
 import { formatCountEkor, formatTonase, formatWeightKg } from '../lib/aquaculture';
 import { GENERATED_IMAGES } from '../lib/constants';
-import type { BentoMetrics } from '../lib/aquaculture';
+import type { BentoMetrics, DistrictStockStat } from '../lib/aquaculture';
 
 interface BentoMetricsGridProps {
   metrics: BentoMetrics;
+  topDistricts?: DistrictStockStat[];
+  onSelectDistrict?: (kecamatan: string) => void;
 }
 
-export function BentoMetricsGrid({ metrics }: BentoMetricsGridProps) {
+export function BentoMetricsGrid({
+  metrics,
+  topDistricts = [],
+  onSelectDistrict,
+}: BentoMetricsGridProps) {
   return (
     <section aria-labelledby="bento-heading" className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-12">
       {/* 2-Column Editorial Header */}
@@ -32,7 +38,7 @@ export function BentoMetricsGrid({ metrics }: BentoMetricsGridProps) {
         </div>
       </div>
 
-      {/* Asymmetric 4-Card Bento Grid */}
+      {/* Asymmetric Bento Grid */}
       <div className="grid gap-5 md:grid-cols-12">
         {/* Card 01: Estimasi Stok Siap Panen (Konsumsi vs Benih terpisah) */}
         <div className="relative overflow-hidden rounded-3xl bg-[#133A2C] md:col-span-7 min-h-[260px] flex flex-col justify-between p-6 sm:p-8 text-white shadow-sm">
@@ -120,7 +126,7 @@ export function BentoMetricsGrid({ metrics }: BentoMetricsGridProps) {
           </div>
         </div>
 
-        {/* Card 03: Total Panen Terjual Tercatat (Konsumsi vs Benih terpisah) */}
+        {/* Card 03: Total Panen Terjual Tercatat */}
         <div className="rounded-3xl bg-[#133A2C] md:col-span-6 p-6 sm:p-8 text-white shadow-sm flex flex-col justify-between min-h-[230px]">
           <div className="flex items-center justify-between">
             <span className="text-xs font-mono-tabular font-semibold tracking-wider text-[#E8F3E8]/80">
@@ -197,6 +203,72 @@ export function BentoMetricsGrid({ metrics }: BentoMetricsGridProps) {
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
           </div>
+        </div>
+
+        {/* Card 05: Grafik Top 5 Kecamatan Purwakarta (Klik untuk Filter Etalase) */}
+        <div className="rounded-3xl border border-slate-200 bg-white md:col-span-12 p-6 sm:p-7 shadow-sm">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-5">
+            <div>
+              <div className="flex items-center gap-2 text-xs font-mono-tabular font-semibold text-[#133A2C]/70">
+                <span>05</span>
+                <span aria-hidden="true">·</span>
+                <span>Sentra Stok Aktif Purwakarta</span>
+              </div>
+              <h3 className="mt-1 text-lg sm:text-xl font-extrabold text-[#133A2C]">
+                5 Kecamatan dengan Estimasi Stok Aktif Terbanyak
+              </h3>
+            </div>
+            <p className="text-xs text-slate-500">
+              Klik salah satu kecamatan untuk langsung menyaring daftar stok di bawah
+            </p>
+          </div>
+
+          {topDistricts.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              Belum ada stok aktif yang dilaporkan oleh kelompok terverifikasi.
+            </p>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-5">
+              {topDistricts.map((dist, idx) => (
+                <button
+                  key={dist.kecamatan}
+                  type="button"
+                  onClick={() => onSelectDistrict?.(dist.kecamatan)}
+                  className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4 text-left transition-colors hover:border-[#133A2C] hover:bg-[#E8F3E8]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A2C]"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-mono-tabular font-bold text-[#133A2C]">
+                        #{idx + 1}
+                      </span>
+                      <span className="text-xs font-mono-tabular font-bold text-[#16A34A]">
+                        {dist.sharePercent}%
+                      </span>
+                    </div>
+                    <p className="mt-1.5 flex items-center gap-1 text-sm font-extrabold text-[#133A2C] group-hover:underline">
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+                      <span className="truncate">Kec. {dist.kecamatan}</span>
+                    </p>
+                    <p className="mt-1 text-xs font-semibold text-slate-700 font-mono-tabular">
+                      {dist.totalKonsumsiKg > 0
+                        ? formatWeightKg(dist.totalKonsumsiKg)
+                        : formatCountEkor(dist.totalBenihEkor)}
+                    </p>
+                    <p className="text-[11px] text-slate-500 font-mono-tabular">
+                      {dist.activeCount} penawaran aktif
+                    </p>
+                  </div>
+
+                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full bg-[#133A2C] transition-all duration-300 group-hover:bg-[#16A34A]"
+                      style={{ width: `${dist.barWidthPercent}%` }}
+                    />
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </section>

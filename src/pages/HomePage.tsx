@@ -1,14 +1,24 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowDown, MapPin, Search, ShieldCheck, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, Heart, MapPin, Search, ShieldCheck, X } from 'lucide-react';
 import { BentoMetricsGrid } from '../components/BentoMetricsGrid';
 import { FishSpeciesIcon } from '../components/FishSpeciesIcons';
 import { PetaSebaran } from '../components/PetaSebaran';
 import { ProductCard } from '../components/ProductCard';
+import { useBookmarks } from '../hooks/useBookmarks';
 import { useMinaKarta } from '../context/MinaKartaContext';
-import { computeBentoMetrics, getPublicEtalaseListings } from '../lib/aquaculture';
+import {
+  computeBentoMetrics,
+  computeTopDistrictStocks,
+  getPublicEtalaseListings,
+} from '../lib/aquaculture';
 import { CATEGORY_PILLS, GENERATED_IMAGES, KECAMATAN_PURWAKARTA } from '../lib/constants';
-import type { EtalaseFilter, KategoriProdukEnum, SortOption } from '../types/database';
+import type {
+  EtalaseFilter,
+  KategoriProdukEnum,
+  KomoditasEnum,
+  SortOption,
+} from '../types/database';
 
 const KATEGORI_SEGMENT_OPTIONS: ReadonlyArray<{
   value: 'Semua' | KategoriProdukEnum;
@@ -21,7 +31,9 @@ const KATEGORI_SEGMENT_OPTIONS: ReadonlyArray<{
 
 export function HomePage() {
   const { pokdakanList, etalaseList, logsList, loading, error } = useMinaKarta();
+  const { savedEtalaseIds } = useBookmarks();
 
+  const [onlySaved, setOnlySaved] = useState(false);
   const [filter, setFilter] = useState<EtalaseFilter>({
     search: '',
     kategoriProduk: 'Semua',
@@ -37,12 +49,19 @@ export function HomePage() {
     [pokdakanList, etalaseList, logsList]
   );
 
-  const filteredListings = useMemo(
-    () => getPublicEtalaseListings(etalaseList, pokdakanList, filter),
-    [etalaseList, pokdakanList, filter]
+  const topDistricts = useMemo(
+    () => computeTopDistrictStocks(pokdakanList, etalaseList, 5),
+    [pokdakanList, etalaseList]
   );
 
+  const filteredListings = useMemo(() => {
+    const base = getPublicEtalaseListings(etalaseList, pokdakanList, filter);
+    if (!onlySaved) return base;
+    return base.filter((item) => savedEtalaseIds.includes(item.id));
+  }, [etalaseList, pokdakanList, filter, onlySaved, savedEtalaseIds]);
+
   const hasActiveFilter =
+    onlySaved ||
     filter.search.trim() !== '' ||
     filter.kategoriProduk !== 'Semua' ||
     filter.komoditas !== 'Semua' ||
@@ -51,6 +70,7 @@ export function HomePage() {
     filter.hanyaTersertifikasi;
 
   const resetFilters = () => {
+    setOnlySaved(false);
     setFilter({
       search: '',
       kategoriProduk: 'Semua',
@@ -63,7 +83,19 @@ export function HomePage() {
   };
 
   const scrollToEtalase = () => {
-    document.getElementById('etalase-panen')?.scrollIntoView({ behavior: 'smooth' });
+    document
+      .getElementById('etalase-section')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleCategoryPillClick = (category: KomoditasEnum | 'Semua') => {
+    setFilter((prev) => ({ ...prev, komoditas: category }));
+    scrollToEtalase();
+  };
+
+  const handleDistrictBarClick = (kecamatan: string) => {
+    setFilter((prev) => ({ ...prev, kecamatan }));
+    scrollToEtalase();
   };
 
   return (
@@ -114,7 +146,7 @@ export function HomePage() {
           </div>
         </div>
 
-        {/* Floating Category Filter Bar (Custom Species SVG Icons, Benih removed from species bar) */}
+        {/* Floating Category Filter Bar (Triggers commodity filter + smooth scroll to #etalase-section) */}
         <div className="relative z-20 -mt-6 mx-auto max-w-5xl">
           <div
             role="region"
@@ -127,7 +159,7 @@ export function HomePage() {
                 <button
                   key={category}
                   type="button"
-                  onClick={() => setFilter((prev) => ({ ...prev, komoditas: category }))}
+                  onClick={() => handleCategoryPillClick(category)}
                   aria-pressed={isActive}
                   className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A2C] ${
                     isActive
@@ -147,16 +179,20 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Bento Grid Real-Time Overview */}
-      <BentoMetricsGrid metrics={metrics} />
+      {/* Bento Grid Real-Time Overview + Top 5 Districts */}
+      <BentoMetricsGrid
+        metrics={metrics}
+        topDistricts={topDistricts}
+        onSelectDistrict={handleDistrictBarClick}
+      />
 
       {/* Etalase Panen Interaktif */}
       <section
-        id="etalase-panen"
+        id="etalase-section"
         aria-labelledby="etalase-heading"
-        className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8"
+        className="scroll-mt-20 mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8"
       >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between mb-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between mb-5">
           <div>
             <p className="text-xs font-semibold tracking-wide text-[#133A2C]">
               Pasar Jejaring Pembudidaya
@@ -174,9 +210,52 @@ export function HomePage() {
           </p>
         </div>
 
+        {/* Prominent Active Filter Indicator Banner */}
+        {hasActiveFilter && (
+          <div
+            role="status"
+            className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-[#E8F3E8] px-4 py-3 text-sm text-[#133A2C]"
+          >
+            <div className="flex flex-wrap items-center gap-2 font-semibold">
+              {filter.komoditas !== 'Semua' ? (
+                <span>
+                  Menampilkan komoditas:{' '}
+                  <strong className="font-extrabold">Ikan {filter.komoditas}</strong>
+                </span>
+              ) : onlySaved ? (
+                <span>
+                  Menampilkan <strong className="font-extrabold">Stok Tersimpan Anda</strong>
+                </span>
+              ) : (
+                <span>
+                  Filter aktif:{' '}
+                  <strong>
+                    {filter.kategoriProduk === 'Semua'
+                      ? 'Semua Produk'
+                      : filter.kategoriProduk === 'Konsumsi'
+                        ? 'Ikan Konsumsi'
+                        : 'Benih Ikan'}
+                  </strong>
+                </span>
+              )}
+              {filter.kecamatan !== 'Semua' && <span>· Kec. {filter.kecamatan}</span>}
+              {filter.hanyaTersertifikasi && <span>· CPIB/CBIB</span>}
+              {filter.search && <span>· &ldquo;{filter.search}&rdquo;</span>}
+            </div>
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#133A2C] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1a4e3b] whitespace-nowrap"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Tampilkan Semua</span>
+            </button>
+          </div>
+        )}
+
         {/* Filter & Search Bar */}
         <div className="mb-8 space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          {/* Segmented Product Category + CPIB/CBIB Certification Checkbox */}
+          {/* Segmented Product Category + CPIB/CBIB + Saved Filter */}
           <div className="flex flex-col gap-3 border-b border-slate-100 pb-3.5 lg:flex-row lg:items-center lg:justify-between">
             <div
               role="group"
@@ -211,18 +290,37 @@ export function HomePage() {
               })}
             </div>
 
-            <label className="inline-flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:border-sky-300 hover:bg-sky-50/60 self-start lg:self-auto">
-              <input
-                type="checkbox"
-                checked={filter.hanyaTersertifikasi}
-                onChange={(e) =>
-                  setFilter((prev) => ({ ...prev, hanyaTersertifikasi: e.target.checked }))
-                }
-                className="h-4 w-4 rounded border-slate-300 text-[#133A2C] focus:ring-[#133A2C]"
-              />
-              <ShieldCheck className="h-4 w-4 text-amber-600 shrink-0" aria-hidden="true" />
-              <span>Hanya Tersertifikasi CPIB / CBIB</span>
-            </label>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                aria-pressed={onlySaved}
+                onClick={() => setOnlySaved((prev) => !prev)}
+                className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                  onlySaved
+                    ? 'border-rose-200 bg-rose-50 text-rose-700'
+                    : 'border-slate-200 bg-[#F8FAFC] text-slate-700 hover:bg-white'
+                }`}
+              >
+                <Heart
+                  className={`h-4 w-4 ${onlySaved ? 'fill-rose-500 text-rose-500' : 'text-slate-400'}`}
+                  aria-hidden="true"
+                />
+                <span>Stok Tersimpan ({savedEtalaseIds.length})</span>
+              </button>
+
+              <label className="inline-flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:border-sky-300 hover:bg-sky-50/60">
+                <input
+                  type="checkbox"
+                  checked={filter.hanyaTersertifikasi}
+                  onChange={(e) =>
+                    setFilter((prev) => ({ ...prev, hanyaTersertifikasi: e.target.checked }))
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-[#133A2C] focus:ring-[#133A2C]"
+                />
+                <ShieldCheck className="h-4 w-4 text-amber-600 shrink-0" aria-hidden="true" />
+                <span>Hanya Tersertifikasi CPIB / CBIB</span>
+              </label>
+            </div>
           </div>
 
           <div className="grid gap-3 md:grid-cols-12">
@@ -305,33 +403,6 @@ export function HomePage() {
               </select>
             </div>
           </div>
-
-          {hasActiveFilter && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs text-slate-600">
-              <span>
-                Filter aktif:{' '}
-                <strong className="text-[#133A2C]">
-                  {filter.kategoriProduk === 'Semua'
-                    ? 'Semua Produk'
-                    : filter.kategoriProduk === 'Konsumsi'
-                      ? 'Ikan Konsumsi'
-                      : 'Benih Ikan'}
-                </strong>
-                {filter.komoditas !== 'Semua' ? ` · ${filter.komoditas}` : ''}
-                {filter.hanyaTersertifikasi ? ' · Tersertifikasi CPIB/CBIB' : ''}
-                {filter.kecamatan !== 'Semua' ? ` · Kec. ${filter.kecamatan}` : ''}
-                {filter.search ? ` · "${filter.search}"` : ''}
-              </span>
-              <button
-                type="button"
-                onClick={resetFilters}
-                className="inline-flex items-center gap-1 font-semibold text-[#133A2C] hover:underline whitespace-nowrap"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Reset Filter</span>
-              </button>
-            </div>
-          )}
         </div>
 
         {/* Loading / Error / Grid / Empty States */}
@@ -362,7 +433,7 @@ export function HomePage() {
             </h3>
             <p className="mx-auto mt-1.5 max-w-md text-sm text-slate-500">
               {hasActiveFilter
-                ? 'Coba ubah pilihan kategori produk, jenis ikan, kecamatan, atau status sertifikasi untuk melihat penawaran panen lainnya di Purwakarta.'
+                ? 'Coba ubah pilihan kategori produk, jenis ikan, kecamatan, atau status tersimpan untuk melihat penawaran panen lainnya di Purwakarta.'
                 : 'Kelompok pembudidaya terverifikasi di Kabupaten Purwakarta dapat mendaftar dan memperbarui stok panen maupun benih secara mandiri.'}
             </p>
             {hasActiveFilter ? (
@@ -383,10 +454,7 @@ export function HomePage() {
             )}
           </div>
         ) : (
-          <div
-            data-testid="etalase-grid"
-            className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3"
-          >
+          <div data-testid="etalase-grid" className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {filteredListings.map((item) => (
               <ProductCard key={item.id} item={item} />
             ))}
@@ -394,7 +462,7 @@ export function HomePage() {
         )}
       </section>
 
-      {/* Peta Sebaran Titik Budidaya Interaktif */}
+      {/* Cuplikan Peta Sebaran + Tombol Buka Peta Layar Penuh */}
       <section
         id="peta-sebaran"
         aria-labelledby="peta-heading"
@@ -412,13 +480,23 @@ export function HomePage() {
               Sebaran Titik Lokasi Pembudidaya
             </h2>
           </div>
-          <Link
-            to="/pokdakan"
-            className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#133A2C] hover:underline whitespace-nowrap"
-          >
-            <MapPin className="h-4 w-4" aria-hidden="true" />
-            <span>Lihat Direktori Lengkap Pokdakan</span>
-          </Link>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              to="/pokdakan"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#133A2C] hover:underline whitespace-nowrap"
+            >
+              <MapPin className="h-4 w-4" aria-hidden="true" />
+              <span>Direktori Pokdakan</span>
+            </Link>
+            <Link
+              to="/peta"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#133A2C] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#1a4e3b] whitespace-nowrap"
+            >
+              <span>Buka Peta Layar Penuh</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </div>
         </div>
 
         <PetaSebaran pokdakanList={pokdakanList} etalaseList={etalaseList} />

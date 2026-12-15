@@ -1,9 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  Award,
   Calendar,
   CheckCircle2,
+  Eye,
+  Heart,
+  Layers,
   MapPin,
   MessageCircle,
   QrCode,
@@ -14,6 +18,7 @@ import { CertificationBadge } from '../components/CertificationBadge';
 import { KartuQRPokdakan } from '../components/KartuQRPokdakan';
 import { PetaSebaran } from '../components/PetaSebaran';
 import { ProductCard } from '../components/ProductCard';
+import { useBookmarks } from '../hooks/useBookmarks';
 import { useMinaKarta } from '../context/MinaKartaContext';
 import {
   buildWhatsAppUrl,
@@ -22,17 +27,26 @@ import {
   formatStockQuantity,
   formatTanggalPanen,
   formatWeightKg,
+  isPokdakanActivelyUpdating,
+  isProfileComplete,
 } from '../lib/aquaculture';
 
 export function PokdakanDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { pokdakanList, etalaseList, logsList } = useMinaKarta();
+  const { pokdakanList, etalaseList, logsList, recordPokdakanView } = useMinaKarta();
+  const { isPokdakanSaved, togglePokdakanBookmark } = useBookmarks();
   const [showQrModal, setShowQrModal] = useState(false);
 
   const pokdakan = useMemo(
     () => pokdakanList.find((p) => p.id === id) ?? null,
     [pokdakanList, id]
   );
+
+  useEffect(() => {
+    if (pokdakan?.id) {
+      recordPokdakanView(pokdakan.id);
+    }
+  }, [pokdakan?.id, recordPokdakanView]);
 
   const activeStocks = useMemo(() => {
     if (!pokdakan) return [];
@@ -91,9 +105,21 @@ export function PokdakanDetailPage() {
     kategoriProduk: firstCat,
   });
 
+  const complete = isProfileComplete(pokdakan);
+  const activeUpdate = isPokdakanActivelyUpdating(pokdakan.id, etalaseList);
+  const isSaved = isPokdakanSaved(pokdakan.id);
+  const hasCapacityDetails = Boolean(
+    (pokdakan.segmen_usaha && pokdakan.segmen_usaha.length > 0) ||
+      (pokdakan.komoditas_utama && pokdakan.komoditas_utama.length > 0) ||
+      pokdakan.jumlah_wadah ||
+      pokdakan.luas_area_m2 ||
+      pokdakan.kapasitas_produksi ||
+      (pokdakan.fasilitas && pokdakan.fasilitas.length > 0)
+  );
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-10">
-      <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to="/pokdakan"
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#133A2C] hover:underline"
@@ -101,7 +127,52 @@ export function PokdakanDetailPage() {
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           <span>Kembali ke Direktori Pokdakan</span>
         </Link>
+
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 font-mono-tabular">
+            <Eye className="h-4 w-4 text-slate-400" aria-hidden="true" />
+            <span>{pokdakan.jumlah_dilihat ?? 0} kali dilihat</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => togglePokdakanBookmark(pokdakan.id)}
+            aria-pressed={isSaved}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+              isSaved
+                ? 'border-rose-200 bg-rose-50 text-rose-700'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Heart
+              className={`h-3.5 w-3.5 ${isSaved ? 'fill-rose-500 text-rose-500' : ''}`}
+              aria-hidden="true"
+            />
+            <span>{isSaved ? 'Tersimpan' : 'Simpan Pokdakan'}</span>
+          </button>
+        </div>
       </div>
+
+      {/* Top Cover Banner when foto_profil_url is available */}
+      {pokdakan.foto_profil_url && (
+        <div className="relative h-56 sm:h-72 w-full overflow-hidden rounded-3xl border border-slate-200 bg-[#133A2C] shadow-sm">
+          <img
+            src={pokdakan.foto_profil_url}
+            alt={`Foto lokasi budidaya ${pokdakan.nama_kelompok}`}
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover"
+          />
+          <div
+            className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent"
+            aria-hidden="true"
+          />
+          <div className="absolute bottom-5 left-6 right-6 text-white">
+            <p className="text-xs font-semibold text-emerald-300">
+              {pokdakan.jenis_kolam} · Kec. {pokdakan.kecamatan}, Kab. Purwakarta
+            </p>
+            <p className="mt-0.5 text-xl sm:text-2xl font-extrabold">{pokdakan.nama_kelompok}</p>
+          </div>
+        </div>
+      )}
 
       {/* Header & Mini Map Split */}
       <div className="grid gap-6 lg:grid-cols-12 items-stretch">
@@ -121,6 +192,24 @@ export function PokdakanDetailPage() {
                   <span className="inline-flex items-center gap-1 font-semibold text-[#133A2C]">
                     <CheckCircle2 className="h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
                     Terverifikasi Jejaring
+                  </span>
+                </>
+              )}
+              {complete && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700">
+                    <Award className="h-3.5 w-3.5 text-[#16A34A]" aria-hidden="true" />
+                    Profil Lengkap 100%
+                  </span>
+                </>
+              )}
+              {activeUpdate && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
+                    Aktif Update
                   </span>
                 </>
               )}
@@ -221,21 +310,99 @@ export function PokdakanDetailPage() {
         </div>
 
         <div className="lg:col-span-5">
-          {pokdakan.latitude && pokdakan.longitude ? (
+          {pokdakan.latitude !== null &&
+          pokdakan.latitude !== undefined &&
+          pokdakan.longitude !== null &&
+          pokdakan.longitude !== undefined &&
+          Number.isFinite(Number(pokdakan.latitude)) &&
+          Number.isFinite(Number(pokdakan.longitude)) ? (
             <PetaSebaran
               pokdakanList={[pokdakan]}
               etalaseList={activeStocks}
-              heightClass="h-full min-h-[280px]"
-              center={[pokdakan.latitude, pokdakan.longitude]}
-              zoom={12}
+              heightClass="h-[320px] lg:h-full min-h-[300px]"
+              center={[Number(pokdakan.latitude), Number(pokdakan.longitude)]}
+              zoom={15}
+              showCommodityFilter={false}
             />
           ) : (
-            <div className="flex h-full min-h-[280px] items-center justify-center rounded-3xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
+            <div className="flex h-full min-h-[300px] items-center justify-center rounded-3xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
               Koordinat titik kolam belum ditambahkan oleh kelompok ini.
             </div>
           )}
         </div>
       </div>
+
+      {/* Kapasitas, Segmen Usaha & Fasilitas Layanan */}
+      {hasCapacityDetails && (
+        <section
+          aria-labelledby="kapasitas-heading"
+          className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm space-y-6"
+        >
+          <div className="flex items-center gap-2.5">
+            <Layers className="h-5 w-5 text-[#133A2C]" aria-hidden="true" />
+            <h2 id="kapasitas-heading" className="text-lg font-extrabold text-[#133A2C]">
+              Kapasitas Produksi, Segmen Usaha &amp; Fasilitas Layanan
+            </h2>
+          </div>
+
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Segmen Usaha</p>
+              <p className="mt-1 text-sm font-semibold text-slate-900">
+                {pokdakan.segmen_usaha && pokdakan.segmen_usaha.length > 0
+                  ? pokdakan.segmen_usaha.join(' · ')
+                  : 'Belum dilengkapi'}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Komoditas Utama</p>
+              <p className="mt-1 text-sm font-semibold text-slate-900">
+                {pokdakan.komoditas_utama && pokdakan.komoditas_utama.length > 0
+                  ? pokdakan.komoditas_utama.join(' · ')
+                  : 'Belum dilengkapi'}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Skala Wadah &amp; Luas Area</p>
+              <p className="mt-1 text-sm font-semibold text-slate-900 font-mono-tabular">
+                {pokdakan.jumlah_wadah ? `${pokdakan.jumlah_wadah} Kolam/Petak` : '-'}
+                {pokdakan.jumlah_wadah && pokdakan.luas_area_m2 ? ' · ' : ''}
+                {pokdakan.luas_area_m2
+                  ? `${new Intl.NumberFormat('id-ID').format(pokdakan.luas_area_m2)} m²`
+                  : !pokdakan.jumlah_wadah
+                    ? 'Belum dilengkapi'
+                    : ''}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Estimasi Kapasitas Produksi</p>
+              <p className="mt-1 text-sm font-semibold text-[#133A2C]">
+                {pokdakan.kapasitas_produksi || 'Belum dilengkapi'}
+              </p>
+            </div>
+          </div>
+
+          {pokdakan.fasilitas && pokdakan.fasilitas.length > 0 && (
+            <div className="border-t border-slate-100 pt-4">
+              <p className="text-xs font-semibold text-slate-500 mb-2">Fasilitas Layanan</p>
+              <div className="flex flex-wrap gap-2">
+                {pokdakan.fasilitas.map((fas) => (
+                  <span
+                    key={fas}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-[#E8F3E8] px-3 py-1.5 text-xs font-semibold text-[#133A2C]"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 text-[#16A34A]" aria-hidden="true" />
+                    <span>{fas}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Active Etalase Listings */}
       <section aria-labelledby="profil-stok-heading">

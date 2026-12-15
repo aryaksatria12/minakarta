@@ -10,14 +10,6 @@ export function Navbar() {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const handlePetaClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-    setMobileOpen(false);
-    if (location.pathname === '/') {
-      e.preventDefault();
-      document.getElementById('peta-sebaran')?.scrollIntoView({ behavior: 'smooth' });
-    }
-  };
-
   const handleLogout = () => {
     logout();
     setMobileOpen(false);
@@ -54,13 +46,14 @@ export function Navbar() {
           >
             Direktori Pokdakan
           </Link>
-          <a
-            href="/#peta-sebaran"
-            onClick={handlePetaClick}
-            className="whitespace-nowrap shrink-0 transition-colors hover:text-[#133A2C] hover:underline underline-offset-4"
+          <Link
+            to="/peta"
+            className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#133A2C] hover:underline underline-offset-4 ${
+              location.pathname === '/peta' ? 'text-[#133A2C] font-semibold' : ''
+            }`}
           >
             Peta Sebaran
-          </a>
+          </Link>
           {session && (
             <Link
               to="/dashboard"
@@ -132,13 +125,13 @@ export function Navbar() {
             >
               Direktori Pokdakan
             </Link>
-            <a
-              href="/#peta-sebaran"
-              onClick={handlePetaClick}
+            <Link
+              to="/peta"
+              onClick={() => setMobileOpen(false)}
               className="rounded-xl px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-[#133A2C]"
             >
               Peta Sebaran
-            </a>
+            </Link>
             {session && (
               <Link
                 to="/dashboard"

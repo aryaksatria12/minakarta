@@ -7,7 +7,7 @@ import type {
   LogRealisasiPanen,
   Pokdakan,
 } from '../types/database';
-import { formatNomorWA } from '../utils/formatters';
+import { formatNomorWA, isStockStaleOver14Days } from '../utils/formatters';
 
 export interface BentoMetrics {
   stokSiapPanenKonsumsiKg: number;
@@ -352,17 +352,19 @@ export function validatePokdakanInput(input: {
   no_wa: string;
   kecamatan: string;
   desa: string;
-  jenis_kolam: string;
+  jenis_kolam?: string;
 }): string | null {
   if (!input.nama_kelompok.trim()) return 'Nama kelompok/usaha wajib diisi.';
   if (!input.nama_ketua.trim()) return 'Nama ketua/pengelola wajib diisi.';
   const normalizedWa = normalizeWhatsAppNumber(input.no_wa);
   if (normalizedWa.length < 10 || !normalizedWa.startsWith('62')) {
-    return 'Nomor WhatsApp harus valid dengan awalan 62 (contoh: 6281234567890).';
+    return 'Nomor WhatsApp harus valid (contoh: 08123456789).';
   }
   if (!input.kecamatan.trim()) return 'Kecamatan Purwakarta wajib dipilih.';
-  if (!input.desa.trim()) return 'Nama desa/kelurahan wajib diisi.';
-  if (!input.jenis_kolam.trim()) return 'Jenis kolam/wadah budidaya wajib dipilih.';
+  if (!input.desa.trim()) return 'Desa / Kelurahan wajib dipilih.';
+  if (input.jenis_kolam !== undefined && !input.jenis_kolam.trim()) {
+    return 'Jenis kolam/wadah budidaya wajib dipilih.';
+  }
   return null;
 }
 
@@ -396,4 +398,317 @@ export function validateEtalaseInput(input: {
     return 'Tanggal perkiraan panen wajib diisi.';
   }
   return null;
+}
+
+/**
+ * Safely parses numeric or string coordinates to finite float numbers.
+ */
+export function parseFiniteCoordinate(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+export type ProfileCompletenessKey =
+  | 'dasar_gps'
+  | 'foto'
+  | 'segmen_komoditas'
+  | 'kapasitas'
+  | 'alamat_fasilitas';
+
+export interface ProfileCompletenessItem {
+  key: ProfileCompletenessKey;
+  points: number;
+  completed: boolean;
+  label: string;
+  actionLabel: string;
+}
+
+export interface ProfileCompletenessResult {
+  percentage: number;
+  isComplete: boolean;
+  items: ProfileCompletenessItem[];
+  missingItems: ProfileCompletenessItem[];
+}
+
+/**
+ * Calculates Pokdakan profile completeness percentage (0% - 100%) across 5 weighted criteria:
+ * - Basic data + GPS (40%)
+ * - Identity/location photo (20%)
+ * - Business segment & main commodities (15%)
+ * - Pond capacity details (15%)
+ * - Full address or facilities (10%)
+ */
+export function calculateProfileCompleteness(pokdakan: Pokdakan): ProfileCompletenessResult {
+  const hasBasicAndGps =
+    Boolean(pokdakan.nama_kelompok?.trim()) &&
+    Boolean(pokdakan.no_wa?.trim()) &&
+    Boolean(pokdakan.kecamatan?.trim()) &&
+    Boolean(pokdakan.desa?.trim()) &&
+    parseFiniteCoordinate(pokdakan.latitude) !== null &&
+    parseFiniteCoordinate(pokdakan.longitude) !== null;
+
+  const hasPhoto = Boolean(pokdakan.foto_profil_url?.trim());
+
+  const hasSegmenAndKomoditas =
+    Array.isArray(pokdakan.segmen_usaha) &&
+    pokdakan.segmen_usaha.length > 0 &&
+    Array.isArray(pokdakan.komoditas_utama) &&
+    pokdakan.komoditas_utama.length > 0;
+
+  const hasCapacity =
+    Number(pokdakan.jumlah_wadah ?? 0) > 0 &&
+    Boolean(pokdakan.kapasitas_produksi?.trim());
+
+  const hasAddressOrFacilities =
+    Boolean(pokdakan.alamat_lengkap?.trim()) ||
+    (Array.isArray(pokdakan.fasilitas) && pokdakan.fasilitas.length > 0);
+
+  const items: ProfileCompletenessItem[] = [
+    {
+      key: 'dasar_gps',
+      points: 40,
+      completed: hasBasicAndGps,
+      label: 'Data Dasar & Titik GPS Kolam',
+      actionLabel: '+40% Lengkapi Data Dasar & Titik GPS',
+    },
+    {
+      key: 'foto',
+      points: 20,
+      completed: hasPhoto,
+      label: 'Foto Identitas / Lokasi Kolam',
+      actionLabel: '+20% Unggah Foto Lokasi Kolam',
+    },
+    {
+      key: 'segmen_komoditas',
+      points: 15,
+      completed: hasSegmenAndKomoditas,
+      label: 'Segmen Usaha & Komoditas Utama',
+      actionLabel: '+15% Isi Segmen & Komoditas Utama',
+    },
+    {
+      key: 'kapasitas',
+      points: 15,
+      completed: hasCapacity,
+      label: 'Jumlah Wadah & Kapasitas Produksi',
+      actionLabel: '+15% Isi Jumlah Wadah & Kapasitas',
+    },
+    {
+      key: 'alamat_fasilitas',
+      points: 10,
+      completed: hasAddressOrFacilities,
+      label: 'Detail Alamat Lengkap atau Fasilitas',
+      actionLabel: '+10% Lengkapi Alamat / Fasilitas',
+    },
+  ];
+
+  const percentage = items.reduce((sum, item) => sum + (item.completed ? item.points : 0), 0);
+  const missingItems = items.filter((item) => !item.completed);
+
+  return {
+    percentage,
+    isComplete: percentage === 100,
+    items,
+    missingItems,
+  };
+}
+
+/**
+ * Checks whether a Pokdakan has achieved 100% profile completeness.
+ */
+export function isProfileComplete(pokdakan: Pokdakan): boolean {
+  return calculateProfileCompleteness(pokdakan).isComplete;
+}
+
+/**
+ * Checks whether a Pokdakan has any active stock updated within the last 14 days.
+ */
+export function isPokdakanActivelyUpdating(
+  pokdakanId: string,
+  etalaseList: EtalaseProduksi[],
+  now: Date = new Date()
+): boolean {
+  return etalaseList.some(
+    (item) =>
+      item.pokdakan_id === pokdakanId &&
+      item.status_panen !== 'TERJUAL' &&
+      !isStockStaleOver14Days(item.updated_at, now)
+  );
+}
+
+export interface DistrictStockStat {
+  kecamatan: string;
+  totalKonsumsiKg: number;
+  totalBenihEkor: number;
+  activeCount: number;
+  sharePercent: number;
+  barWidthPercent: number;
+}
+
+/**
+ * Aggregates active stock volume by Purwakarta district and returns Top 5 districts.
+ */
+export function computeTopDistrictStocks(
+  pokdakanList: Pokdakan[],
+  etalaseList: EtalaseProduksi[],
+  limit = 5
+): DistrictStockStat[] {
+  const verifiedMap = new Map(
+    pokdakanList.filter((p) => p.is_verified && !p.is_admin).map((p) => [p.id, p])
+  );
+
+  const byKecamatan = new Map<
+    string,
+    { totalKonsumsiKg: number; totalBenihEkor: number; activeCount: number }
+  >();
+  let totalAllKonsumsiKg = 0;
+
+  for (const item of etalaseList) {
+    if (item.status_panen === 'TERJUAL') continue;
+    const pk = verifiedMap.get(item.pokdakan_id);
+    if (!pk) continue;
+
+    const loc = getEffectiveEtalaseLocation(item, pk);
+    const kec = loc.kecamatan;
+    const cur = byKecamatan.get(kec) ?? {
+      totalKonsumsiKg: 0,
+      totalBenihEkor: 0,
+      activeCount: 0,
+    };
+
+    const qty = Number(item.estimasi_tonase_kg || 0);
+    if ((item.kategori_produk ?? 'Konsumsi') === 'Benih') {
+      cur.totalBenihEkor += qty;
+    } else {
+      cur.totalKonsumsiKg += qty;
+      totalAllKonsumsiKg += qty;
+    }
+    cur.activeCount += 1;
+    byKecamatan.set(kec, cur);
+  }
+
+  const sorted = Array.from(byKecamatan.entries())
+    .map(([kecamatan, stats]) => ({ kecamatan, ...stats }))
+    .sort((a, b) => {
+      if (b.totalKonsumsiKg !== a.totalKonsumsiKg) {
+        return b.totalKonsumsiKg - a.totalKonsumsiKg;
+      }
+      if (b.activeCount !== a.activeCount) {
+        return b.activeCount - a.activeCount;
+      }
+      return b.totalBenihEkor - a.totalBenihEkor;
+    })
+    .slice(0, limit);
+
+  const maxKonsumsi = sorted[0]?.totalKonsumsiKg ?? 0;
+  const maxCount = sorted[0]?.activeCount ?? 1;
+
+  return sorted.map((row) => {
+    const sharePercent =
+      totalAllKonsumsiKg > 0
+        ? Math.max(1, Math.round((row.totalKonsumsiKg / totalAllKonsumsiKg) * 100))
+        : Math.round((row.activeCount / Math.max(1, maxCount)) * 100);
+
+    const barWidthPercent =
+      maxKonsumsi > 0
+        ? Math.max(10, Math.round((row.totalKonsumsiKg / maxKonsumsi) * 100))
+        : Math.max(12, Math.round((row.activeCount / Math.max(1, maxCount)) * 100));
+
+    return {
+      ...row,
+      sharePercent,
+      barWidthPercent,
+    };
+  });
+}
+
+/**
+ * Filters map Pokdakan HQ markers and pond-specific markers by commodity, district, and business segment
+ * while coercing lat/lng to finite float numbers.
+ */
+export function filterMapMarkersByCommodity(
+  pokdakanList: Pokdakan[],
+  etalaseList: EtalaseProduksi[],
+  selectedKomoditas: 'Semua' | KomoditasEnum,
+  extra?: { kecamatan?: string; segmenUsaha?: string }
+): {
+  mappablePokdakan: Pokdakan[];
+  pondSpecificMarkers: Array<{ item: EtalaseProduksi; pokdakan: Pokdakan; lat: number; lng: number }>;
+  activeByPokdakan: Map<string, EtalaseProduksi[]>;
+} {
+  const selectedKecamatan = extra?.kecamatan && extra.kecamatan !== 'Semua' ? extra.kecamatan : null;
+  const selectedSegmen =
+    extra?.segmenUsaha && extra.segmenUsaha !== 'Semua' ? extra.segmenUsaha : null;
+
+  const pokdakanById = new Map(pokdakanList.map((p) => [p.id, p]));
+  const activeByPokdakan = new Map<string, EtalaseProduksi[]>();
+
+  const matchesSegmen = (pk: Pokdakan) => {
+    if (!selectedSegmen) return true;
+    return Array.isArray(pk.segmen_usaha) && pk.segmen_usaha.includes(selectedSegmen);
+  };
+
+  for (const item of etalaseList) {
+    if (item.status_panen === 'TERJUAL') continue;
+    if (selectedKomoditas !== 'Semua' && item.komoditas !== selectedKomoditas) continue;
+    const pk = pokdakanById.get(item.pokdakan_id);
+    if (!pk || !matchesSegmen(pk)) continue;
+    const effLoc = getEffectiveEtalaseLocation(item, pk);
+    if (selectedKecamatan && effLoc.kecamatan !== selectedKecamatan) continue;
+
+    const list = activeByPokdakan.get(item.pokdakan_id) ?? [];
+    list.push(item);
+    activeByPokdakan.set(item.pokdakan_id, list);
+  }
+
+  const mappablePokdakan = pokdakanList.filter((p) => {
+    if (!p.is_verified || p.is_admin) return false;
+    if (!matchesSegmen(p)) return false;
+    if (selectedKecamatan && p.kecamatan !== selectedKecamatan) return false;
+
+    const lat = parseFiniteCoordinate(p.latitude);
+    const lng = parseFiniteCoordinate(p.longitude);
+    if (lat === null || lng === null) return false;
+    if (selectedKomoditas !== 'Semua') {
+      return (activeByPokdakan.get(p.id) ?? []).length > 0;
+    }
+    return true;
+  });
+
+  const pondSpecificMarkers: Array<{
+    item: EtalaseProduksi;
+    pokdakan: Pokdakan;
+    lat: number;
+    lng: number;
+  }> = [];
+
+  for (const item of etalaseList) {
+    if (item.status_panen === 'TERJUAL') continue;
+    if (selectedKomoditas !== 'Semua' && item.komoditas !== selectedKomoditas) continue;
+
+    const itemLat = parseFiniteCoordinate(item.latitude);
+    const itemLng = parseFiniteCoordinate(item.longitude);
+    if (itemLat === null || itemLng === null) continue;
+
+    const pk = pokdakanById.get(item.pokdakan_id);
+    if (!pk || !pk.is_verified || pk.is_admin) continue;
+    if (!matchesSegmen(pk)) continue;
+
+    const effLoc = getEffectiveEtalaseLocation(item, pk);
+    if (selectedKecamatan && effLoc.kecamatan !== selectedKecamatan) continue;
+
+    const pkLat = parseFiniteCoordinate(pk.latitude);
+    const pkLng = parseFiniteCoordinate(pk.longitude);
+    const hasDistinctCoords =
+      pkLat === null ||
+      pkLng === null ||
+      Math.abs(itemLat - pkLat) > 0.0005 ||
+      Math.abs(itemLng - pkLng) > 0.0005;
+
+    if (hasDistinctCoords) {
+      pondSpecificMarkers.push({ item, pokdakan: pk, lat: itemLat, lng: itemLng });
+    }
+  }
+
+  return { mappablePokdakan, pondSpecificMarkers, activeByPokdakan };
 }

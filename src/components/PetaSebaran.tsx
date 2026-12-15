@@ -1,19 +1,23 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import L from 'leaflet';
-import { MapContainer, Marker, Popup, TileLayer } from 'react-leaflet';
+import 'leaflet/dist/leaflet.css';
+import { MapContainer, Marker, Popup } from 'react-leaflet';
 import { ExternalLink, MessageCircle, User } from 'lucide-react';
-import { PURWAKARTA_CENTER } from '../lib/constants';
+import { CATEGORY_PILLS, PURWAKARTA_CENTER } from '../lib/constants';
 import {
   buildWhatsAppUrl,
+  filterMapMarkersByCommodity,
   formatHargaPerUnit,
   formatStockQuantity,
   getEffectiveEtalaseContact,
   getEffectiveEtalaseLocation,
+  parseFiniteCoordinate,
 } from '../lib/aquaculture';
 import type { EtalaseProduksi, KomoditasEnum, Pokdakan } from '../types/database';
 import { CertificationBadge } from './CertificationBadge';
-import type { FishIconKind } from './FishSpeciesIcons';
+import { FishSpeciesIcon, type FishIconKind } from './FishSpeciesIcons';
+import { GoogleBaseLayers, MapResizer } from './MapBaseLayers';
 
 function getCommoditySvgMarkup(kind: FishIconKind): string {
   switch (kind) {
@@ -73,6 +77,10 @@ interface PetaSebaranProps {
   heightClass?: string;
   center?: [number, number];
   zoom?: number;
+  showCommodityFilter?: boolean;
+  externalKomoditas?: 'Semua' | KomoditasEnum;
+  externalKecamatan?: string;
+  externalSegmenUsaha?: string;
 }
 
 export function PetaSebaran({
@@ -81,81 +89,84 @@ export function PetaSebaran({
   heightClass = 'h-[440px]',
   center = PURWAKARTA_CENTER,
   zoom = 11,
+  showCommodityFilter = true,
+  externalKomoditas,
+  externalKecamatan,
+  externalSegmenUsaha,
 }: PetaSebaranProps) {
-  const mappablePokdakan = useMemo(
+  const [selectedKomoditas, setSelectedKomoditas] = useState<'Semua' | KomoditasEnum>('Semua');
+
+  const activeKomoditas = externalKomoditas ?? selectedKomoditas;
+
+  const safeCenter: [number, number] = useMemo(() => {
+    const lat = parseFiniteCoordinate(center?.[0]);
+    const lng = parseFiniteCoordinate(center?.[1]);
+    if (lat !== null && lng !== null) {
+      return [lat, lng];
+    }
+    return PURWAKARTA_CENTER;
+  }, [center]);
+
+  const { mappablePokdakan, pondSpecificMarkers, activeByPokdakan } = useMemo(
     () =>
-      pokdakanList.filter(
-        (p) =>
-          p.is_verified &&
-          !p.is_admin &&
-          typeof p.latitude === 'number' &&
-          typeof p.longitude === 'number' &&
-          Number.isFinite(p.latitude) &&
-          Number.isFinite(p.longitude)
-      ),
-    [pokdakanList]
+      filterMapMarkersByCommodity(pokdakanList, etalaseList, activeKomoditas, {
+        kecamatan: externalKecamatan,
+        segmenUsaha: externalSegmenUsaha,
+      }),
+    [pokdakanList, etalaseList, activeKomoditas, externalKecamatan, externalSegmenUsaha]
   );
-
-  const pokdakanById = useMemo(
-    () => new Map(pokdakanList.map((p) => [p.id, p])),
-    [pokdakanList]
-  );
-
-  const activeByPokdakan = useMemo(() => {
-    const map = new Map<string, EtalaseProduksi[]>();
-    for (const item of etalaseList) {
-      if (item.status_panen === 'TERJUAL') continue;
-      const list = map.get(item.pokdakan_id) ?? [];
-      list.push(item);
-      map.set(item.pokdakan_id, list);
-    }
-    return map;
-  }, [etalaseList]);
-
-  const pondSpecificMarkers = useMemo(() => {
-    const list: Array<{ item: EtalaseProduksi; pokdakan: Pokdakan }> = [];
-    for (const item of etalaseList) {
-      if (item.status_panen === 'TERJUAL') continue;
-      if (
-        typeof item.latitude !== 'number' ||
-        typeof item.longitude !== 'number' ||
-        !Number.isFinite(item.latitude) ||
-        !Number.isFinite(item.longitude)
-      ) {
-        continue;
-      }
-      const pk = pokdakanById.get(item.pokdakan_id);
-      if (!pk || !pk.is_verified || pk.is_admin) continue;
-
-      const hasDistinctCoords =
-        typeof pk.latitude !== 'number' ||
-        typeof pk.longitude !== 'number' ||
-        Math.abs(item.latitude - pk.latitude) > 0.0005 ||
-        Math.abs(item.longitude - pk.longitude) > 0.0005;
-
-      if (hasDistinctCoords) {
-        list.push({ item, pokdakan: pk });
-      }
-    }
-    return list;
-  }, [etalaseList, pokdakanById]);
 
   return (
-    <div className="w-full overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-      <div className={`w-full bg-slate-100 ${heightClass}`}>
+    <div className="flex h-full w-full flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+      {showCommodityFilter && (
+        <div
+          role="group"
+          aria-label="Filter Jenis Ikan pada Peta"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-b border-slate-200 bg-[#F8FAFC] px-4 py-2.5"
+        >
+          <span className="text-xs font-semibold text-slate-600 shrink-0 mr-1">
+            Filter Komoditas Peta:
+          </span>
+          {CATEGORY_PILLS.map((kom) => {
+            const active = selectedKomoditas === kom;
+            return (
+              <button
+                key={kom}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSelectedKomoditas(kom)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  active
+                    ? 'bg-[#133A2C] text-white shadow-xs'
+                    : 'bg-white text-slate-600 border border-slate-200 hover:bg-[#E8F3E8]/70 hover:text-[#133A2C]'
+                }`}
+              >
+                <FishSpeciesIcon
+                  kind={kom}
+                  className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[#22C55E]' : 'text-[#133A2C]/70'}`}
+                />
+                <span>{kom}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className={`relative w-full bg-slate-100 ${heightClass}`}>
         <MapContainer
-          center={center}
+          center={safeCenter}
           zoom={zoom}
           scrollWheelZoom={false}
           className="h-full w-full"
+          style={{ minHeight: '300px', height: '100%', width: '100%' }}
         >
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
+          <MapResizer center={safeCenter} zoom={zoom} />
+          <GoogleBaseLayers />
 
           {/* Primary Pokdakan HQ Markers */}
           {mappablePokdakan.map((pk) => {
+            const pkLat = Number(pk.latitude);
+            const pkLng = Number(pk.longitude);
             const activeStocks = activeByPokdakan.get(pk.id) ?? [];
             const primaryStock = activeStocks[0];
             const primaryCat = primaryStock?.kategori_produk ?? 'Konsumsi';
@@ -177,7 +188,7 @@ export function PetaSebaran({
             return (
               <Marker
                 key={`pk-${pk.id}`}
-                position={[pk.latitude as number, pk.longitude as number]}
+                position={[pkLat, pkLng]}
                 icon={getCommodityPinIcon(iconKind, 'pokdakan')}
               >
                 <Popup minWidth={240} maxWidth={290}>
@@ -247,7 +258,7 @@ export function PetaSebaran({
           })}
 
           {/* Pond-Specific Etalase Stock Markers */}
-          {pondSpecificMarkers.map(({ item, pokdakan }) => {
+          {pondSpecificMarkers.map(({ item, pokdakan, lat, lng }) => {
             const cat = item.kategori_produk ?? 'Konsumsi';
             const variant: MarkerVariant = cat === 'Benih' ? 'benih' : 'konsumsi';
             const iconKind: FishIconKind = cat === 'Benih' ? 'Benih' : item.komoditas;
@@ -266,7 +277,7 @@ export function PetaSebaran({
             return (
               <Marker
                 key={`pond-${item.id}`}
-                position={[item.latitude as number, item.longitude as number]}
+                position={[lat, lng]}
                 icon={getCommodityPinIcon(iconKind, variant)}
               >
                 <Popup minWidth={240} maxWidth={290}>

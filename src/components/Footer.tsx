@@ -33,6 +33,11 @@ export function Footer() {
                 </Link>
               </li>
               <li>
+                <Link to="/peta" className="hover:text-white transition-colors">
+                  Peta Sebaran
+                </Link>
+              </li>
+              <li>
                 <Link to="/login" className="hover:text-white transition-colors">
                   Gabung Jejaring MinaKarta
                 </Link>

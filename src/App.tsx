@@ -7,6 +7,7 @@ import { AdminPage } from './pages/AdminPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
+import { PetaPage } from './pages/PetaPage';
 import { PokdakanDetailPage } from './pages/PokdakanDetailPage';
 import { PokdakanDirectoryPage } from './pages/PokdakanDirectoryPage';
 
@@ -21,6 +22,7 @@ export default function App() {
               <Route path="/" element={<HomePage />} />
               <Route path="/pokdakan" element={<PokdakanDirectoryPage />} />
               <Route path="/pokdakan/:id" element={<PokdakanDetailPage />} />
+              <Route path="/peta" element={<PetaPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/admin" element={<AdminPage />} />

@@ -11,6 +11,10 @@ import type {
   UserSession,
 } from '../types/database';
 import { normalizeWhatsAppNumber } from './aquaculture';
+import {
+  extractFotoIkanStoragePath,
+  resolveLoginEmailFromInput,
+} from '../utils/formatters';
 
 function requireSupabase() {
   const supabase = getSupabaseClient();
@@ -88,24 +92,26 @@ export async function restoreCurrentSession(): Promise<{
 }
 
 export async function signInWithEmail(
-  email: string,
+  identifier: string,
   password: string
 ): Promise<{ session: UserSession; pokdakan: Pokdakan | null }> {
-  const cleanEmail = email.trim().toLowerCase();
-  if (!cleanEmail || !cleanEmail.includes('@')) {
-    throw new Error('Masukkan alamat email yang valid.');
+  const resolvedEmail = resolveLoginEmailFromInput(identifier);
+  if (!resolvedEmail || !resolvedEmail.includes('@')) {
+    throw new Error(
+      'Masukkan Nomor WhatsApp aktif yang valid (contoh: 08123456789) atau email akun.'
+    );
   }
   if (!password || password.length < 6) {
-    throw new Error('Kata sandi minimal 6 karakter.');
+    throw new Error('PIN / Kata sandi minimal 6 karakter.');
   }
 
   const supabase = requireSupabase();
   const { data, error } = await supabase.auth.signInWithPassword({
-    email: cleanEmail,
+    email: resolvedEmail,
     password,
   });
   if (error || !data.user) {
-    throw new Error(error?.message || 'Email atau kata sandi tidak sesuai.');
+    throw new Error(error?.message || 'Nomor WhatsApp / email atau PIN tidak sesuai.');
   }
 
   const { data: pk, error: pkError } = await supabase
@@ -122,7 +128,7 @@ export async function signInWithEmail(
   return {
     session: {
       userId: data.user.id,
-      email: data.user.email ?? cleanEmail,
+      email: data.user.email ?? resolvedEmail,
       pokdakanId: pokdakan?.id ?? null,
       isAdmin: pokdakan?.is_admin ?? false,
     },
@@ -157,7 +163,7 @@ export async function signOutAccount(): Promise<void> {
 }
 
 export async function registerPokdakanAccount(params: {
-  email: string;
+  email?: string;
   password: string;
   tipe_pelaku?: TipePelakuEnum;
   nama_kelompok: string;
@@ -167,21 +173,28 @@ export async function registerPokdakanAccount(params: {
   desa: string;
   alamat_lengkap?: string | null;
   tanggal_terdata?: string | null;
-  jenis_kolam: string;
+  jenis_kolam?: string;
   sertifikasi?: SertifikasiEnum;
   nomor_sertifikat?: string | null;
   latitude?: number | null;
   longitude?: number | null;
 }): Promise<{ session: UserSession; pokdakan: Pokdakan }> {
-  const cleanEmail = params.email.trim().toLowerCase();
-  if (!cleanEmail || !cleanEmail.includes('@')) {
-    throw new Error('Masukkan alamat email yang valid.');
-  }
-  if (!params.password || params.password.length < 6) {
-    throw new Error('Kata sandi minimal 6 karakter.');
+  const normalizedWa = normalizeWhatsAppNumber(params.no_wa);
+  if (normalizedWa.length < 10 || !normalizedWa.startsWith('62')) {
+    throw new Error('Masukkan Nomor WhatsApp aktif yang valid (contoh: 08123456789).');
   }
 
-  const normalizedWa = normalizeWhatsAppNumber(params.no_wa);
+  const cleanEmail = params.email?.trim()
+    ? resolveLoginEmailFromInput(params.email)
+    : `${normalizedWa}@minakarta.id`;
+
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Nomor WhatsApp atau email login tidak valid.');
+  }
+  if (!params.password || params.password.length < 6) {
+    throw new Error('PIN / Kata sandi minimal 6 karakter.');
+  }
+
   const kode = `MK-${params.kecamatan.slice(0, 3).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`;
   const tipePelaku: TipePelakuEnum = params.tipe_pelaku ?? 'Kelompok';
   const sertifikasi: SertifikasiEnum = params.sertifikasi ?? 'Belum Ada';
@@ -191,6 +204,7 @@ export async function registerPokdakanAccount(params: {
       : null;
   const alamatLengkap = params.alamat_lengkap?.trim() || null;
   const tanggalTerdata = params.tanggal_terdata || new Date().toISOString().slice(0, 10);
+  const jenisKolam = params.jenis_kolam?.trim() || 'Kolam Tanah';
 
   const supabase = requireSupabase();
   const { data, error } = await supabase.auth.signUp({
@@ -212,7 +226,7 @@ export async function registerPokdakanAccount(params: {
     desa: params.desa.trim(),
     alamat_lengkap: alamatLengkap,
     tanggal_terdata: tanggalTerdata,
-    jenis_kolam: params.jenis_kolam,
+    jenis_kolam: jenisKolam,
     sertifikasi,
     nomor_sertifikat: nomorSertifikat,
     latitude: params.latitude ?? -6.5569,
@@ -263,6 +277,45 @@ export async function uploadFishPhoto(
   const { data } = supabase.storage.from('foto-ikan').getPublicUrl(fileName);
   if (!data?.publicUrl) {
     throw new Error('Gagal mendapatkan URL publik foto dari Storage.');
+  }
+  return data.publicUrl;
+}
+
+/**
+ * Uploads a Pokdakan location/identity photo to `foto-ikan/profil/<id>-<ts>.jpg`
+ * and deletes the previous `foto-ikan` file if one exists.
+ */
+export async function uploadPokdakanProfilePhoto(
+  pokdakanId: string,
+  compressed: { blob: Blob; dataUrl: string },
+  previousFotoUrl?: string | null
+): Promise<string> {
+  const supabase = requireSupabase();
+  const fileName = `profil/${pokdakanId}-${Date.now()}.jpg`;
+
+  const { error } = await supabase.storage
+    .from('foto-ikan')
+    .upload(fileName, compressed.blob, {
+      contentType: 'image/jpeg',
+      upsert: false,
+    });
+
+  if (error) {
+    throw new Error(`Gagal mengunggah foto profil kelompok: ${error.message}`);
+  }
+
+  const oldFilePath = extractFotoIkanStoragePath(previousFotoUrl);
+  if (oldFilePath && oldFilePath !== fileName) {
+    try {
+      await supabase.storage.from('foto-ikan').remove([oldFilePath]);
+    } catch {
+      // Ignore cleanup failures for missing or legacy external objects
+    }
+  }
+
+  const { data } = supabase.storage.from('foto-ikan').getPublicUrl(fileName);
+  if (!data?.publicUrl) {
+    throw new Error('Gagal mendapatkan URL publik foto profil.');
   }
   return data.publicUrl;
 }
@@ -341,28 +394,37 @@ export async function togglePokdakanVerification(
   return data as Pokdakan;
 }
 
+export type PokdakanProfilePatch = Partial<
+  Pick<
+    Pokdakan,
+    | 'tipe_pelaku'
+    | 'nama_kelompok'
+    | 'nama_ketua'
+    | 'no_wa'
+    | 'kecamatan'
+    | 'desa'
+    | 'alamat_lengkap'
+    | 'tanggal_terdata'
+    | 'jenis_kolam'
+    | 'sertifikasi'
+    | 'nomor_sertifikat'
+    | 'latitude'
+    | 'longitude'
+    | 'foto_profil_url'
+    | 'segmen_usaha'
+    | 'komoditas_utama'
+    | 'jumlah_wadah'
+    | 'luas_area_m2'
+    | 'kapasitas_produksi'
+    | 'fasilitas'
+  >
+>;
+
 export async function updatePokdakanProfile(
   pokdakanId: string,
-  patch: Partial<
-    Pick<
-      Pokdakan,
-      | 'tipe_pelaku'
-      | 'nama_kelompok'
-      | 'nama_ketua'
-      | 'no_wa'
-      | 'kecamatan'
-      | 'desa'
-      | 'alamat_lengkap'
-      | 'tanggal_terdata'
-      | 'jenis_kolam'
-      | 'sertifikasi'
-      | 'nomor_sertifikat'
-      | 'latitude'
-      | 'longitude'
-    >
-  >
+  patch: PokdakanProfilePatch
 ): Promise<Pokdakan> {
-  const cleanPatch = {
+  const cleanPatch: PokdakanProfilePatch = {
     ...patch,
     ...(patch.no_wa ? { no_wa: normalizeWhatsAppNumber(patch.no_wa) } : {}),
   };
@@ -379,6 +441,26 @@ export async function updatePokdakanProfile(
     throw new Error(error?.message || 'Gagal memperbarui profil Pokdakan.');
   }
   return data as Pokdakan;
+}
+
+/**
+ * Increments jumlah_dilihat safely without throwing if anonymous RLS blocks public updates.
+ */
+export async function incrementPokdakanViewCount(
+  pokdakanId: string,
+  nextCount: number
+): Promise<void> {
+  const supabase = getSupabaseClient();
+  if (!supabase || !isSupabaseConfigured) return;
+
+  try {
+    await supabase
+      .from('pokdakan')
+      .update({ jumlah_dilihat: nextCount })
+      .eq('id', pokdakanId);
+  } catch {
+    // Ignore anonymous RLS or missing column errors silently
+  }
 }
 
 export function exportHarvestLogsCsv(
@@ -407,6 +489,23 @@ export function exportHarvestLogsCsv(
 
   const csv = Papa.unparse(rows);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function exportFilteredPokdakanCsv(
+  rows: Array<Record<string, string | number>>,
+  filename: string
+): void {
+  if (rows.length === 0) return;
+  const csv = Papa.unparse(rows);
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

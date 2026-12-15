@@ -1,24 +1,7 @@
+import { WILAYAH_PURWAKARTA } from '../constants/wilayah';
 import type { KomoditasEnum, SertifikasiEnum, StatusPanenEnum } from '../types/database';
 
-export const KECAMATAN_PURWAKARTA: readonly string[] = [
-  'Babakancikao',
-  'Bojong',
-  'Bungursari',
-  'Campaka',
-  'Cibatu',
-  'Darangdan',
-  'Jatiluhur',
-  'Kiarapedes',
-  'Maniis',
-  'Pasawahan',
-  'Plered',
-  'Pondoksalam',
-  'Purwakarta',
-  'Sukasari',
-  'Sukatani',
-  'Tegalwaru',
-  'Wanayasa',
-] as const;
+export const KECAMATAN_PURWAKARTA: readonly string[] = Object.keys(WILAYAH_PURWAKARTA);
 
 export const JENIS_KOLAM_OPTIONS: readonly string[] = [
   'KJA Jatiluhur',
@@ -39,6 +22,30 @@ export const KOMODITAS_LIST: readonly KomoditasEnum[] = [
   'Bawal',
   'Udang',
   'Lainnya',
+] as const;
+
+export const SEGMEN_USAHA_OPTIONS: readonly string[] = [
+  'Pembenihan',
+  'Pendederan',
+  'Pembesaran',
+  'Pengolahan',
+] as const;
+
+export const KOMODITAS_UTAMA_OPTIONS: readonly string[] = [
+  'Nila',
+  'Lele',
+  'Patin',
+  'Gurame',
+  'Ikan Mas',
+  'Bawal',
+  'Udang',
+] as const;
+
+export const FASILITAS_OPTIONS: readonly string[] = [
+  'Packing Oksigen',
+  'Layanan Antar Lokal',
+  'Siap Partai Besar',
+  'Bisa Survei Kolam',
 ] as const;
 
 export const CATEGORY_PILLS: ReadonlyArray<KomoditasEnum | 'Semua'> = [

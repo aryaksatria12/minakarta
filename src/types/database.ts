@@ -40,6 +40,14 @@ export interface Pokdakan {
   is_verified: boolean;
   is_admin: boolean;
   created_at: string;
+  foto_profil_url?: string | null;
+  segmen_usaha?: string[];
+  komoditas_utama?: string[];
+  jumlah_wadah?: number | null;
+  luas_area_m2?: number | null;
+  kapasitas_produksi?: string | null;
+  fasilitas?: string[];
+  jumlah_dilihat?: number;
 }
 
 export interface EtalaseProduksi {

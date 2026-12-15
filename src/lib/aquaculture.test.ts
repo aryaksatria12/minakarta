@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildWhatsAppUrl,
+  calculateProfileCompleteness,
   computeBentoMetrics,
+  computeTopDistrictStocks,
+  filterMapMarkersByCommodity,
   formatCoordinatePair,
   formatHargaPerUnit,
   formatStockQuantity,
@@ -11,11 +14,22 @@ import {
   getEffectiveEtalaseLocation,
   getPublicEtalaseListings,
   hasValidCertification,
+  isPokdakanActivelyUpdating,
+  isProfileComplete,
   normalizeWhatsAppNumber,
   parseCoordinatePair,
+  parseFiniteCoordinate,
   validateEtalaseInput,
   validatePokdakanInput,
 } from './aquaculture';
+import {
+  buildFilteredPokdakanCsvRows,
+  DEFAULT_VISIBLE_ADMIN_COLUMNS,
+  filterAdminPokdakanList,
+  formatAdminCsvFilename,
+  sanitizeCsvTextCell,
+} from './adminPokdakan';
+import { getDesaByKecamatan, WILAYAH_PURWAKARTA } from '../constants/wilayah';
 import type { EtalaseProduksi, LogRealisasiPanen, Pokdakan } from '../types/database';
 
 const samplePokdakan: Pokdakan[] = [
@@ -288,5 +302,128 @@ test('validators check Konsumsi and Benih required fields', () => {
       ukuran_ekor_per_kg: '5-7 cm',
       tanggal_perkiraan_panen: '2026-12-20',
     })
+  );
+});
+
+test('filterMapMarkersByCommodity filters Pokdakan and pond markers by commodity and parses string coords', () => {
+  assert.equal(parseFiniteCoordinate('-6.5569'), -6.5569);
+  assert.equal(parseFiniteCoordinate(null), null);
+
+  const allRes = filterMapMarkersByCommodity(samplePokdakan, sampleEtalase, 'Semua');
+  assert.equal(allRes.mappablePokdakan.length, 2);
+  assert.equal(allRes.pondSpecificMarkers.length, 1);
+
+  const leleRes = filterMapMarkersByCommodity(samplePokdakan, sampleEtalase, 'Lele');
+  assert.equal(leleRes.mappablePokdakan.length, 0);
+  assert.equal(leleRes.pondSpecificMarkers.length, 0);
+
+  const nilaRes = filterMapMarkersByCommodity(samplePokdakan, sampleEtalase, 'Nila');
+  assert.equal(nilaRes.mappablePokdakan.length, 2);
+  assert.equal(nilaRes.pondSpecificMarkers.length, 1);
+  assert.equal(nilaRes.pondSpecificMarkers[0].item.id, 'e1');
+
+  const pondKecFiltered = filterMapMarkersByCommodity(samplePokdakan, sampleEtalase, 'Nila', {
+    kecamatan: 'Babakancikao',
+  });
+  assert.equal(pondKecFiltered.pondSpecificMarkers.length, 1);
+  assert.equal(pondKecFiltered.mappablePokdakan.length, 0);
+});
+
+test('WILAYAH_PURWAKARTA covers all 17 kecamatan with non-empty village lists', () => {
+  const districts = Object.keys(WILAYAH_PURWAKARTA);
+  assert.equal(districts.length, 17);
+  for (const kec of districts) {
+    assert.ok(getDesaByKecamatan(kec).length >= 5, `Expected villages in ${kec}`);
+  }
+  assert.ok(getDesaByKecamatan('Pasawahan').includes('Lebak Anyar'));
+  assert.deepEqual(getDesaByKecamatan('Unknown'), []);
+});
+
+test('calculateProfileCompleteness scores 0-100% across all 5 weighted criteria', () => {
+  const baseOnlyPk: Pokdakan = {
+    ...samplePokdakan[1],
+    alamat_lengkap: null,
+  };
+  const baseScore = calculateProfileCompleteness(baseOnlyPk);
+  assert.equal(baseScore.percentage, 40);
+  assert.equal(baseScore.isComplete, false);
+  assert.equal(baseScore.missingItems.length, 4);
+  assert.equal(isProfileComplete(baseOnlyPk), false);
+
+  const completePk: Pokdakan = {
+    ...samplePokdakan[0],
+    foto_profil_url: 'https://example.com/foto.jpg',
+    segmen_usaha: ['Pembesaran'],
+    komoditas_utama: ['Nila'],
+    jumlah_wadah: 10,
+    kapasitas_produksi: '4 Ton/bulan',
+    fasilitas: ['Siap Partai Besar'],
+  };
+  const fullScore = calculateProfileCompleteness(completePk);
+  assert.equal(fullScore.percentage, 100);
+  assert.equal(fullScore.isComplete, true);
+  assert.equal(fullScore.missingItems.length, 0);
+  assert.equal(isProfileComplete(completePk), true);
+
+  assert.equal(
+    isPokdakanActivelyUpdating('p1', sampleEtalase, new Date('2026-12-16T00:00:00Z')),
+    true
+  );
+  assert.equal(
+    isPokdakanActivelyUpdating('p1', sampleEtalase, new Date('2027-01-15T00:00:00Z')),
+    false
+  );
+
+  const topDistricts = computeTopDistrictStocks(samplePokdakan, sampleEtalase);
+  assert.equal(topDistricts.length, 2);
+  assert.equal(topDistricts[0].kecamatan, 'Babakancikao');
+  assert.equal(topDistricts[0].totalKonsumsiKg, 1800);
+});
+
+test('adminPokdakan helpers filter Pokdakan, export only selected columns, and neutralize CSV formulas', () => {
+  const enrichedList: Pokdakan[] = [
+    {
+      ...samplePokdakan[0],
+      segmen_usaha: ['Pembesaran'],
+      komoditas_utama: ['Nila'],
+    },
+    {
+      ...samplePokdakan[1],
+      segmen_usaha: ['Pembenihan'],
+      komoditas_utama: ['Lele'],
+    },
+  ];
+
+  const filtered = filterAdminPokdakanList(enrichedList, {
+    search: 'tirta',
+    kecamatan: 'Jatiluhur',
+    segmenUsaha: 'Pembesaran',
+    sertifikasi: 'Tersertifikasi',
+    statusAkun: 'Terverifikasi',
+  });
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].id, 'p1');
+
+  const onlyGpsAndWa = {
+    ...DEFAULT_VISIBLE_ADMIN_COLUMNS,
+    identitas: false,
+    wilayah: false,
+    segmen_komoditas: false,
+    skala_kapasitas: false,
+    sertifikasi: false,
+    kelengkapan_status: false,
+    kontak_wa: true,
+    titik_gps: true,
+  };
+  const csvRows = buildFilteredPokdakanCsvRows(filtered, onlyGpsAndWa);
+  assert.equal(csvRows.length, 1);
+  assert.deepEqual(Object.keys(csvRows[0]), ['Nomor WhatsApp', 'Latitude', 'Longitude']);
+  assert.equal(csvRows[0]['Nomor WhatsApp'], '6281234567890');
+  assert.equal(csvRows[0]['Latitude'], -6.528);
+
+  assert.equal(sanitizeCsvTextCell('=CMD("calc")'), '\'=CMD("calc")');
+  assert.equal(
+    formatAdminCsvFilename(new Date('2026-12-15T08:00:00Z')),
+    'database-pembudidaya-purwakarta-2026-12-15.csv'
   );
 });
